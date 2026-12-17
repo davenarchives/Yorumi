@@ -17,11 +17,18 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "5.0.9",
+          "date": "2026-12-17",
+          "localizedDescription": "Faster tab switching, improved light novel chapters, Explore playback and episode controls, searchable alternate titles and automatic Library entries for completed downloads.",
+          "downloadURL": "https://github.com/davenarchives/Yorumi/releases/download/v5.0.9/Yorumi.ipa",
+          "size": 6216907
+        },
+        {
           "version": "5.0.8",
           "date": "2026-11-27",
           "localizedDescription": "Initial unsigned iOS IPA beta with native HLS/image referer proxy, clean Explore playback, and tablet/iPad navigation rail.",
-          "downloadURL": "https://github.com/davenarchives/Yorumi/releases/latest/download/Yorumi.ipa",
-          "size": 15000000
+          "downloadURL": "https://github.com/davenarchives/Yorumi/releases/download/v5.0.8/Yorumi.ipa",
+          "size": 6210274
         }
       ],
       "appPermissions": {

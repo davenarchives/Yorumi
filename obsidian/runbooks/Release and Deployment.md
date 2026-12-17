@@ -5,6 +5,7 @@ last_verified: 2026-10-16
 source_paths:
   - .github/workflows/release.yml
   - .github/workflows/mobile-release.yml
+  - .github/workflows/ios-release.yml
   - MOBILE_RELEASE.md
   - package.json
   - render.yaml
@@ -27,6 +28,11 @@ source_paths:
 - Without signing secrets, CI may use `release-assets/Yorumi.apk`, but first verifies its signature and requires its embedded `versionName` to match the root `package.json`; a stale bundled APK fails the workflow instead of being attached to a new release.
 - Release details and manual procedures are in `MOBILE_RELEASE.md`.
 
+## iOS
+
+- `.github/workflows/ios-release.yml` builds an unsigned device IPA and a separate simulator artifact. Only tag builds attach `Yorumi.ipa` to Releases.
+- After the tag build publishes, add its exact IPA byte size and version-specific download URL to `website/public/source.json`. Preserve old version links so a previous feed entry cannot fetch a newer binary.
+
 ## Hosted Services
 
 - `render.yaml` deploys the backend from `backend/`, builds it, starts the production server, and checks `/`.
@@ -41,4 +47,5 @@ source_paths:
 2. Update `RELEASE_VERSION` in `website/src/App.tsx`, which drives the website badge, release page, and direct download URLs.
 3. Update release notes and workflow references if version-specific filenames change.
 4. Validate desktop, backend, website, and Android as applicable.
-5. Confirm generated artifacts are not accidentally committed.
+5. Verify the signed fallback APK in `release-assets/` matches the previous certificate and the new version. Exclude other generated build artifacts.
+6. Verify the five stable downloads on the version tag before updating the production website. Main pushes also build the apps, but only tags publish release assets.
