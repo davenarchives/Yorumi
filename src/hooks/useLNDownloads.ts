@@ -1,3 +1,5 @@
+import { runDownloadWorkers } from '../services/downloadWorkers';
+import { addDownloadedSeries } from '../utils/downloadLibrary';
 import { useState, useEffect, useCallback } from 'react';
 import {
     lnDownloadService,
@@ -12,6 +14,7 @@ import {
     updateDownloadNotification,
 } from '../platform/downloadNotification';
 
+const controllers = new Map<string, AbortController>();
 const activeLNDownloadsMap = new Map<string, ActiveLNDownloadProgress>();
 const listeners = new Set<() => void>();
 
@@ -86,11 +89,15 @@ export function useLNDownloads() {
         }) => {
             const key = lnDownloadService.getChapterKey(params.novelId, params.chapter.id);
 
+            if (controllers.has(key)) return;
+            const controller = new AbortController();
+            controllers.set(key, controller);
             const initialProg: ActiveLNDownloadProgress = {
                 novelId: String(params.novelId),
                 novelTitle: params.novelTitle,
                 chapterId: String(params.chapter.id),
                 chapterTitle: params.chapter.title,
+                cover: params.novelImage,
                 progress: 0,
                 status: 'downloading',
             };
@@ -109,25 +116,33 @@ export function useLNDownloads() {
             }
 
             try {
-                const downloaded = await lnDownloadService.downloadChapter(params, (progress) => {
-                    activeLNDownloadsMap.set(key, { ...progress, novelTitle: params.novelTitle });
+                const downloaded = await lnDownloadService.downloadChapter({ ...params, signal: controller.signal }, (progress) => {
+                    if (controller.signal.aborted) return;
+                    activeLNDownloadsMap.set(key, { ...progress, cover: params.novelImage, novelTitle: params.novelTitle });
                     notifyListeners();
                     if (!params.silentNotification && progress.status === 'downloading') {
                         void updateDownloadNotification({ ...notificationBase, progress: Math.max(1, progress.progress) });
                     }
                 });
 
+                addDownloadedSeries('ln', params.novelId, params.novelTitle, params.novelImage);
                 if (!params.silentNotification) {
                     void completeDownloadNotification({ ...notificationBase, progress: 100 });
                 }
 
+                const finished = activeLNDownloadsMap.get(key);
                 setTimeout(() => {
+                    if (activeLNDownloadsMap.get(key) !== finished) return;
                     activeLNDownloadsMap.delete(key);
                     notifyListeners();
                 }, 1500);
 
                 return downloaded;
             } catch (error) {
+                if (controller.signal.aborted) return;
+                const failed = { ...initialProg, status: 'error' as const, error: error instanceof Error ? error.message : 'Download failed' };
+                activeLNDownloadsMap.set(key, failed);
+                notifyListeners();
                 console.error(`LN chapter download failed for ${params.chapter.title}:`, error);
                 if (!params.silentNotification) {
                     void failDownloadNotification({
@@ -137,10 +152,13 @@ export function useLNDownloads() {
                     });
                 }
                 setTimeout(() => {
+                    if (activeLNDownloadsMap.get(key) !== failed) return;
                     activeLNDownloadsMap.delete(key);
                     notifyListeners();
-                }, 3000);
+                }, 15_000);
                 throw error;
+            } finally {
+                controllers.delete(key);
             }
         },
         []
@@ -165,8 +183,9 @@ export function useLNDownloads() {
                     novelTitle: novel.title,
                     chapterId: String(ch.id),
                     chapterTitle: ch.title,
-                    progress: 10,
-                    status: 'downloading',
+                    progress: 0,
+                    status: 'queued',
+                    cover: novel.image,
                 });
             });
             notifyListeners();
@@ -187,30 +206,27 @@ export function useLNDownloads() {
 
             // Novel sources rate-limit aggressively; a small queue keeps
             // bulk downloads reliable while still allowing some concurrency.
-            const concurrency = 2;
-            for (let i = 0; i < unDownloadedChapters.length; i += concurrency) {
-                const batch = unDownloadedChapters.slice(i, i + concurrency);
-                await Promise.allSettled(
-                    batch.map(async (ch) => {
-                        await startDownload({
-                            novelId: novel.id,
-                            novelTitle: novel.title,
-                            novelImage: novel.image || '',
-                            chapter: ch,
-                            silentNotification: true,
-                        });
-                        completed += 1;
-                        const pct = Math.min(99, Math.round((completed / total) * 100));
-                        void updateDownloadNotification({
-                            ...batchNotifBase,
-                            episodeTitle: total === 1 ? ch.title : `${ch.title} (${completed}/${total})`,
-                            progress: Math.max(1, pct),
-                        });
-                    })
-                );
-            }
+            await runDownloadWorkers(unDownloadedChapters, 2, async (ch) => {
+                const key = lnDownloadService.getChapterKey(novel.id, ch.id);
+                if (activeLNDownloadsMap.get(key)?.status !== 'queued') return;
+                const saved = await startDownload({
+                    novelId: novel.id,
+                    novelTitle: novel.title,
+                    novelImage: novel.image || '',
+                    chapter: ch,
+                    silentNotification: true,
+                });
+                if (!saved) return;
+                completed += 1;
+                const pct = Math.min(99, Math.round((completed / total) * 100));
+                void updateDownloadNotification({
+                    ...batchNotifBase,
+                    episodeTitle: total === 1 ? ch.title : `${ch.title} (${completed}/${total})`,
+                    progress: Math.max(1, pct),
+                });
+            }, true);
 
-            if (completed > 0) {
+            if (completed === total) {
                 void completeDownloadNotification({
                     ...batchNotifBase,
                     episodeTitle: completed === 1 ? unDownloadedChapters[0].title : `${completed} chapters`,
@@ -221,7 +237,7 @@ export function useLNDownloads() {
                     ...batchNotifBase,
                     episodeTitle: total === 1 ? unDownloadedChapters[0].title : `${total} chapters`,
                     progress: 0,
-                    message: 'Download failed',
+                    message: `Saved ${completed} of ${total} chapters`,
                 });
             }
         },
@@ -230,6 +246,7 @@ export function useLNDownloads() {
 
     const cancelDownload = useCallback((novelId: string | number, chapterId: string | number) => {
         const key = lnDownloadService.getChapterKey(novelId, chapterId);
+        controllers.get(key)?.abort();
         activeLNDownloadsMap.delete(key);
         notifyListeners();
     }, []);

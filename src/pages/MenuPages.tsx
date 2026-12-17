@@ -53,7 +53,7 @@ import { isNativeMobile, isTauri } from '../platform/runtime';
 import GlobalChatDrawer from '../components/shared/GlobalChatDrawer';
 import { DiscordBrandIcon } from '../components/shared/DiscordInviteModal';
 
-const APP_VERSION = '5.0.8';
+const APP_VERSION = '5.0.9';
 const RECENT_SEARCHES_KEY = 'yorumi_recent_searches_global_v1';
 const DISCORD_SESSION_KEY = 'yorumi_discord_chat_session_v1';
 const DEFAULT_BRIDGE_URL = 'https://yorumibot-1.onrender.com';
@@ -371,6 +371,7 @@ type QueueTab = 'anime' | 'manga' | 'ln';
 type QueueRowItem = {
     key: string;
     seriesTitle: string;
+    cover?: string;
     itemLabel: string;
     statusText: string;
     progress: number;
@@ -420,9 +421,10 @@ export function DownloadQueuePage() {
                     : `Episode ${prog.episodeNumber}`;
             animeList.push({
                 key: `anime-${dedupeKey}`,
+                cover: prog.cover,
                 seriesTitle: prog.animeTitle || 'Anime',
                 itemLabel: epLabel,
-                statusText,
+                statusText: prog.status === 'completed' ? 'Saved' : statusText,
                 progress: pct,
                 isDownloading: prog.status === 'downloading' || prog.status === 'saving',
                 onCancel: () => cancelAnimeDownload(prog.animeId, prog.episodeNumber, prog.animeTitle),
@@ -440,9 +442,10 @@ export function DownloadQueuePage() {
                         : `Downloading… ${pct}%`;
             mangaList.push({
                 key: `manga-${key}`,
+                cover: prog.cover,
                 seriesTitle: prog.mangaTitle || 'Manga',
-                itemLabel: prog.chapterTitle || 'Chapter',
-                statusText,
+                itemLabel: prog.chapterTitle || `Chapter ${prog.chapterId}`,
+                statusText: prog.status === 'completed' ? 'Saved' : prog.status === 'queued' ? 'Queued' : statusText,
                 progress: pct,
                 isDownloading: prog.status === 'downloading',
                 onCancel: () => cancelMangaDownload(prog.mangaId, prog.chapterId),
@@ -454,9 +457,10 @@ export function DownloadQueuePage() {
             const pct = Math.max(0, Math.min(100, Math.round(prog.progress || 0)));
             lnList.push({
                 key: `ln-${key}`,
+                cover: prog.cover,
                 seriesTitle: prog.novelTitle || 'Light Novel',
-                itemLabel: prog.chapterTitle || 'Chapter',
-                statusText: prog.status === 'error' ? (prog.error || 'Failed') : `Downloading… ${pct}%`,
+                itemLabel: prog.chapterTitle || `Chapter ${prog.chapterId}`,
+                statusText: prog.status === 'queued' ? 'Queued' : prog.status === 'completed' ? 'Saved' : prog.status === 'error' ? (prog.error || 'Failed') : `Downloading… ${pct}%`,
                 progress: pct,
                 isDownloading: prog.status === 'downloading',
                 onCancel: () => cancelLNDownload(prog.novelId, prog.chapterId),
@@ -555,17 +559,19 @@ export function DownloadQueuePage() {
                 <div className="divide-y divide-white/[0.06] px-4 py-2">
                     {currentItems.map((item) => (
                         <div key={item.key} className="flex items-center gap-3 py-3.5">
+                            <div className="relative grid h-[76px] w-[52px] shrink-0 place-items-center overflow-hidden rounded-md bg-white/10">
+                                <Download className="h-5 w-5 text-zinc-500" />
+                                {item.cover && <img src={item.cover} loading="lazy" decoding="async" alt=""
+                                    className="absolute inset-0 h-full w-full object-cover"
+                                    onError={event => { event.currentTarget.hidden = true; }} />}
+                            </div>
                             <div className="min-w-0 flex-1">
-                                <div className="flex items-baseline justify-between gap-2">
-                                    <p className="truncate text-[15px] font-medium text-white">
-                                        {item.seriesTitle}
-                                    </p>
-                                    <span className="shrink-0 text-[12px] font-medium text-zinc-400">
-                                        {item.statusText}
-                                    </span>
-                                </div>
-                                <p className="mt-0.5 truncate text-[13px] text-zinc-400">
-                                    {item.itemLabel}
+                                <p className="break-words text-[15px] font-semibold leading-snug text-white">
+                                    {item.seriesTitle}
+                                </p>
+                                <p className="mt-1 line-clamp-2 text-[13px] text-zinc-300">{item.itemLabel}</p>
+                                <p className="mt-1 break-words text-xs text-zinc-400">
+                                    {activeTab === 'anime' ? 'Anime' : activeTab === 'ln' ? 'Light novel' : 'Manga'} · {item.statusText}
                                 </p>
                                 <div className="mt-2.5 h-[3px] w-full overflow-hidden rounded-full bg-white/15">
                                     <div
@@ -577,7 +583,7 @@ export function DownloadQueuePage() {
                             <button
                                 type="button"
                                 onClick={item.onCancel}
-                                aria-label="Cancel download"
+                                aria-label={`Cancel download for ${item.seriesTitle}, ${item.itemLabel}`}
                                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-400 active:bg-white/10 active:text-white"
                             >
                                 <X className="h-4 w-4" />

@@ -10,7 +10,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
     const Router = isNativeMobile() || isTauri() ? HashRouter : BrowserRouter;
 
     return (
-        <Router>
+        <Router unstable_useTransitions={isNativeMobile() ? false : undefined}>
             <AuthProvider>
                 <TitleLanguageProvider>
                     <AnimeProvider>{children}</AnimeProvider>

@@ -1,3 +1,4 @@
+import { getHomeSeason } from '../../utils/animeSeason';
 import { postJson } from '../nativeHttp';
 
 const ANILIST_GRAPHQL_URL = 'https://graphql.anilist.co';
@@ -524,14 +525,6 @@ export const getLocalAniListAnimeSeasonChain = async (title: string, id?: number
     return { ...root, seasonChain } as LocalAniListAnime;
 };
 
-const currentSeason = () => {
-    const month = new Date().getMonth() + 1;
-    if (month <= 3) return 'WINTER';
-    if (month <= 6) return 'SPRING';
-    if (month <= 9) return 'SUMMER';
-    return 'FALL';
-};
-
 export const getLocalAniListExtendedSections = async () => {
     const query = `
         query LocalAnimeExtendedSections {
@@ -569,7 +562,7 @@ export const getLocalAniListExtendedSections = async () => {
 };
 
 export const getLocalAniListAnimeHome = async () => {
-    const year = new Date().getFullYear();
+    const { season, year } = getHomeSeason();
     const query = `
         query LocalAnimeHome($season: MediaSeason!, $seasonYear: Int!) {
             trending: Page(page: 1, perPage: 30) {
@@ -615,7 +608,7 @@ export const getLocalAniListAnimeHome = async () => {
         movies: AniListAnimePage;
         upcoming: AniListAnimePage;
         airing: AniListAnimePage;
-    }>(query, { season: currentSeason(), seasonYear: year });
+    }>(query, { season, seasonYear: year });
     const trending = { ...data.trending, media: data.trending.media.filter((item) => !item.isAdult) };
     const seasonal = { ...data.seasonal, media: data.seasonal.media.filter((item) => !item.isAdult) };
     const monthly = { ...data.monthly, media: data.monthly.media.filter((item) => !item.isAdult) };

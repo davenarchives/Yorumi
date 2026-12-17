@@ -1565,11 +1565,11 @@ export default function CustomVideoControls({
 
                         {/* Timeline */}
                         <div
-                            className={`relative z-10 h-3 w-full cursor-pointer group/progress ${isFullscreen || !isMobile ? 'order-1' : 'order-2'} ${showSettings || showSubtitleMenu ? 'pointer-events-none' : ''}`}
+                            className={`relative z-10 h-5 w-full cursor-pointer group/progress ${isFullscreen || !isMobile ? 'order-1' : 'order-2'} ${showSettings || showSubtitleMenu ? 'pointer-events-none' : ''}`}
                             onMouseMove={handleProgressHover}
                             onMouseLeave={handleProgressLeave}
                         >
-                            <div className="absolute left-0 right-0 bottom-0.5 h-[3px] group-hover/progress:h-[5px] transition-all overflow-hidden rounded-full bg-white/25">
+                            <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-[3px] group-hover/progress:h-[5px] transition-[height] overflow-hidden rounded-full bg-white/25">
                                 {introSkip && (
                                     <div
                                         className="absolute top-0 h-full rounded-full bg-emerald-400/40"
@@ -1588,7 +1588,7 @@ export default function CustomVideoControls({
                                 />
                             </div>
                             <div
-                                className="absolute bottom-0.5 z-20 h-2.5 w-2.5 -translate-x-1/2 translate-y-[3.5px] rounded-full bg-white shadow-md transition-transform group-hover/progress:scale-125"
+                                className="absolute top-1/2 z-20 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-md transition-transform group-hover/progress:scale-125"
                                 style={{ left: `${progressPercentage}%` }}
                             />
                             <input

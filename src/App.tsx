@@ -1,3 +1,4 @@
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useEffect, useRef, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import type { PluginListenerHandle } from '@capacitor/core';
@@ -39,35 +40,31 @@ function App() {
         return () => document.documentElement.classList.remove('has-desktop-titlebar');
     }, []);
 
+    const isOnline = useOnlineStatus();
+
     // Stagger background prewarming once on startup & reconnect so tab data is ready without saturating WebView.
     useEffect(() => {
-        let timer1: number | null = null;
-        let timer2: number | null = null;
-        const prewarmAll = () => {
-            if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-            if (timer1 !== null) window.clearTimeout(timer1);
-            if (timer2 !== null) window.clearTimeout(timer2);
-            timer1 = window.setTimeout(() => {
-                if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-                void fetchHomeDataRef.current();
-                void mangaService.getEnrichedSpotlight().catch(() => undefined);
-                void mangaService.getHomeSections().catch(() => undefined);
-            }, 900);
-            timer2 = window.setTimeout(() => {
-                if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-                void lnService.preloadHome().catch(() => undefined);
-                void mangaService.getHotUpdates().catch(() => undefined);
-                void candidatePoolService.getCandidatePool().catch(() => undefined);
-            }, 2200);
-        };
-        prewarmAll();
-        window.addEventListener('online', prewarmAll);
+        if (!isOnline) return;
+        const timer1 = window.setTimeout(() => {
+            void fetchHomeDataRef.current();
+            void mangaService.getEnrichedSpotlight().catch(() => undefined);
+            if (isMobileShell()) return;
+            void mangaService.getHomeSections().catch(() => undefined);
+        }, 900);
+        const timer2 = window.setTimeout(() => {
+            if (isMobileShell()) {
+                void lnService.getSpotlight().catch(() => undefined);
+                return;
+            }
+            void lnService.preloadHome().catch(() => undefined);
+            void mangaService.getHotUpdates().catch(() => undefined);
+            void candidatePoolService.getCandidatePool().catch(() => undefined);
+        }, 2200);
         return () => {
-            if (timer1 !== null) window.clearTimeout(timer1);
-            if (timer2 !== null) window.clearTimeout(timer2);
-            window.removeEventListener('online', prewarmAll);
+            window.clearTimeout(timer1);
+            window.clearTimeout(timer2);
         };
-    }, []);
+    }, [isOnline]);
 
     useEffect(() => {
         cloudSyncService.start();

@@ -1,3 +1,4 @@
+import DeferredSection from '../components/ui/DeferredSection';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
@@ -41,22 +42,28 @@ export default function MangaPage() {
                 />
 
                 {/* Popular Manhwa Carousel */}
-                <PopularManhwa
-                    onMangaClick={handleSpotlightClick}
+                <DeferredSection name="PopularManhwa">
+                    <PopularManhwa
+                        onMangaClick={handleSpotlightClick}
 
-                />
+                    />
+                </DeferredSection>
 
                 {/* All Time Popular Manga Carousel */}
-                <AllTimePopularManga
-                    onMangaClick={handleSpotlightClick}
+                <DeferredSection name="AllTimePopularManga">
+                    <AllTimePopularManga
+                        onMangaClick={handleSpotlightClick}
 
-                />
+                    />
+                </DeferredSection>
 
                 {/* Top 100 Manga Carousel (replaces Manga Catalog grid) */}
-                <Top100Manga
-                    onMangaClick={handleSpotlightClick}
+                <DeferredSection name="Top100Manga">
+                    <Top100Manga
+                        onMangaClick={handleSpotlightClick}
 
-                />
+                    />
+                </DeferredSection>
             </div>
         </div>
     );

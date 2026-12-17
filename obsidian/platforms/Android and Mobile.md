@@ -12,6 +12,8 @@ source_paths:
 
 # Android and Mobile
 
+The Gradle debug APK built after Capacitor sync uses Capacitor HTTP. Tauri on Android and iOS also reports native mobile, so nativeHttp selects Rust HTTP commands for Tauri first and applies mobile request deadlines. Performance measurements must identify the transport. See [[runbooks/Mobile Performance]].
+
 The Tauri migration has an initialized Android project in `src-tauri/gen/android`.
 
 ### Live Development & Instant HMR (No Rebuilding Debug APK)
@@ -39,6 +41,9 @@ Android packages the shared React frontend with Capacitor. Supported content ope
 The generic registry currently contains MangaKatana and NovelBin; anime-specific adapters are called by their feature services.
 
 ## Native Bridge
+
+- Android reports validated default network changes to the shared `src/platform/connectivity.ts` monitor. `useOnlineStatus` subscribes to that monitor. Reconnects publish immediately and loss waits 800 ms for network handoffs. Web connectivity probes cannot overwrite newer events.
+- Native HTTP metadata requests use bounded deadlines. Confirmed loss releases waiting callers and ignores late native responses. The independent native download worker retains its own transfer controls.
 
 - `nativeHttp.ts` uses Capacitor HTTP for requests blocked in a WebView.
 - `localMediaProxy.ts` bridges to `LocalMediaProxyPlugin` for protected and offline media.

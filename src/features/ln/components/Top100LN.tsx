@@ -62,7 +62,7 @@ export default function Top100LN({ onLNClick }: Top100LNProps) {
     if (lns.length === 0) return null;
 
     return (
-        <section className="mb-10">
+        <section className="ranked-section mb-10">
             {/* Header */}
             <div className="mb-4 flex items-center justify-between gap-4">
                 <h2 className="text-[20px] sm:text-[22px] font-extrabold text-white tracking-tight">

@@ -368,6 +368,12 @@ body.yorumi-player-controls-hidden .mobile-player-header {
     contain-intrinsic-size: auto 320px;
   }
 
+  /* Paint containment on mobile clips rank circles that extend 8px past the card. */
+  .media-home-perf section.ranked-section {
+    margin-inline: -12px;
+    padding-inline: 12px;
+  }
+
   .media-home-perf .overflow-hidden > .flex {
     touch-action: pan-y pinch-zoom;
   }
@@ -396,10 +402,66 @@ body.yorumi-player-controls-hidden .mobile-player-header {
 body.yorumi-library-modal-open .yorumi-mobile-navbar,
 body.yorumi-library-selection-mode .yorumi-mobile-navbar,
 body.yorumi-library-selection-mode .yorumi-mobile-top-actions,
+body.yorumi-explore-fullscreen .yorumi-tablet-rail,
+body.yorumi-explore-fullscreen .yorumi-tablet-rail-toggle,
+body.yorumi-explore-fullscreen .yorumi-mobile-top-actions,
 body.yorumi-explore-fullscreen .yorumi-mobile-navbar,
 body.explore-episodes-open .yorumi-mobile-navbar,
 html.explore-episodes-open .yorumi-mobile-navbar {
   display: none !important;
+}
+
+body.yorumi-explore-fullscreen .yorumi-app-content {
+  margin-left: 0;
+  width: 100%;
+  transition: none;
+}
+
+body.yorumi-explore-fullscreen .explore-feed {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  padding: 0;
+  z-index: 2147483647;
+}
+
+@media (max-width: 767px) {
+  /* The drawer is portaled to body. Both surfaces share the same seam. */
+  html.explore-open {
+    --explore-video-top: max(env(safe-area-inset-top, 0px), 24px);
+    --explore-video-height: min(56.25vw, 45dvh);
+  }
+
+  .explore-trailer {
+    position: absolute;
+    /* Center the video plus its button without a transform stacking context,
+       so the button stays above the gesture layer. */
+    top: calc(50% - 28.125vw - 3.25rem);
+    margin-top: 0;
+    transition: top 250ms ease-out;
+  }
+
+  body.explore-episodes-open .explore-trailer {
+    top: 0;
+    z-index: 50;
+  }
+
+  body.explore-episodes-open .explore-trailer > :first-child {
+    height: var(--explore-video-height);
+  }
+
+  body.explore-episodes-open .explore-trailer iframe {
+    width: 100%;
+    height: 100%;
+  }
+
+  body.explore-episodes-open .explore-fullscreen-button {
+    visibility: hidden;
+  }
+
+  .explore-episode-sheet {
+    top: calc(var(--yorumi-mode-banner-height, 0px) + var(--explore-video-top) + var(--explore-video-height) + 8px);
+  }
 }
 
 @keyframes yorumi-explore-heart-pop {

@@ -7,7 +7,7 @@ import type { Anime } from '../../types/anime';
 import type { Manga } from '../../types/manga';
 import { API_BASE, USES_LOCAL_SOURCES } from '../../config/api';
 import { getAnimeDetailsRouteId } from '../../utils/animeNavigation';
-import { resolveSearchAlias, suggestSearchCorrection } from '../../utils/searchIntelligence';
+import { matchesSearchTitle, resolveSearchAlias, suggestSearchCorrection } from '../../utils/searchIntelligence';
 
 export interface SearchPreviewItem {
     id: string | number;
@@ -117,15 +117,34 @@ const withTimeout = <T,>(promise: Promise<T>, ms: number, fallback: T): Promise<
         );
     });
 
+// A provider may index only the original title. Retry it if the expanded query missed.
+async function previewByTitle(
+    raw: string, search: (query: string) => Promise<SearchPreviewItem[]>,
+) {
+    const original = raw.trim();
+    const query = resolveSearchAlias(original) ?? original;
+    let results = await search(query);
+    if (!results.length && query !== original) results = await search(original);
+    const matches = (item: SearchPreviewItem) => {
+        const source = item.raw ?? item.manga ?? item.ln;
+        const alternatives = [source?.synonyms, source?.title_synonyms, source?.altNames].flatMap(
+            list => Array.isArray(list) ? list.filter(name => typeof name === 'string') : []
+        );
+        return matchesSearchTitle(original, item.title, source?.title_english, source?.title_romaji,
+            source?.title_native, source?.title_japanese, ...alternatives);
+    };
+    return [...results].sort((a, b) => Number(matches(b)) - Number(matches(a)));
+}
+
 export const searchApi = {
     async getAnimePreview(rawQuery: string, language: TitleLanguage, limit = 8) {
-        const cacheKey = `anime:${language}:${limit}:${rawQuery.trim().toLowerCase()}`;
-        return withPreviewCache(cacheKey, () => this._fetchAnimePreview(rawQuery, language, limit));
+        const cacheKey = `anime:${sessionStorage.getItem('_yrm_vlt_s') === 'unlocked'}:${language}:${limit}:${rawQuery.trim().toLowerCase()}`;
+        return withPreviewCache(cacheKey, () => previewByTitle(rawQuery, term => this._fetchAnimePreview(term, language, limit)));
     },
 
     async _fetchAnimePreview(rawQuery: string, language: TitleLanguage, limit = 8) {
         const stripped = rawQuery.replace(/\s+movie$/i, '').trim() || rawQuery;
-        const query = resolveSearchAlias(stripped) || stripped;
+        const query = stripped;
         if (!USES_LOCAL_SOURCES && sessionStorage.getItem('_yrm_vlt_s') === 'unlocked') {
             try {
                 const res = await fetch(`${API_BASE}/vault/anime/search?q=${encodeURIComponent(query)}`);
@@ -242,12 +261,12 @@ export const searchApi = {
     },
 
     async getMangaPreview(rawQuery: string, language: TitleLanguage, limit = 8) {
-        const cacheKey = `manga:${language}:${limit}:${rawQuery.trim().toLowerCase()}`;
-        return withPreviewCache(cacheKey, () => this._fetchMangaPreview(rawQuery, language, limit));
+        const cacheKey = `manga:${sessionStorage.getItem('_yrm_vlt_s') === 'unlocked'}:${language}:${limit}:${rawQuery.trim().toLowerCase()}`;
+        return withPreviewCache(cacheKey, () => previewByTitle(rawQuery, term => this._fetchMangaPreview(term, language, limit)));
     },
 
     async _fetchMangaPreview(rawQuery: string, language: TitleLanguage, limit = 8) {
-        const query = resolveSearchAlias(rawQuery) || rawQuery;
+        const query = rawQuery;
         if (!USES_LOCAL_SOURCES && sessionStorage.getItem('_yrm_vlt_s') === 'unlocked') {
             try {
                 const res = await fetch(`${API_BASE}/vault/manga/search?q=${encodeURIComponent(query)}`);
@@ -320,11 +339,11 @@ export const searchApi = {
 
     async getLNPreview(rawQuery: string, language: TitleLanguage, limit = 8) {
         const cacheKey = `ln:${language}:${limit}:${rawQuery.trim().toLowerCase()}`;
-        return withPreviewCache(cacheKey, () => this._fetchLNPreview(rawQuery, language, limit));
+        return withPreviewCache(cacheKey, () => previewByTitle(rawQuery, term => this._fetchLNPreview(term, language, limit)));
     },
 
     async _fetchLNPreview(rawQuery: string, language: TitleLanguage, limit = 8) {
-        const query = resolveSearchAlias(rawQuery) || rawQuery;
+        const query = rawQuery;
         const { lnService } = await import('../../services/lnService');
         let items = await lnService.searchNovels(query);
         if (items.length === 0) {

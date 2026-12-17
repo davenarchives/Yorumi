@@ -45,7 +45,7 @@ const AnimeLandscapeCarousel: React.FC<AnimeLandscapeCarouselProps> = ({
 
     if (isLoading) {
         return (
-            <section className="relative z-20 mb-7 md:mb-10 last:mb-2">
+            <section className={`relative z-20 mb-7 md:mb-10 last:mb-2 ${showRanking ? 'ranked-section' : ''}`}>
                 <div className="flex items-center justify-between mb-4">
                     <div className="h-7 w-40 bg-white/10 rounded-md animate-pulse" />
                     <div className="flex gap-2">
@@ -67,7 +67,7 @@ const AnimeLandscapeCarousel: React.FC<AnimeLandscapeCarouselProps> = ({
     if (!animeList || animeList.length === 0) return null;
 
     return (
-        <section className="relative z-20 mb-7 md:mb-10 last:mb-2">
+        <section className={`relative z-20 mb-7 md:mb-10 last:mb-2 ${showRanking ? 'ranked-section' : ''}`}>
             <div className="flex items-center justify-between gap-4 mb-4">
                 <h2 className="text-[20px] sm:text-[22px] font-extrabold text-white tracking-tight">
                     {title}

@@ -248,6 +248,8 @@ const isSafeTitleMatch = (query: string, item: MangaKatanaResult) => {
     return candidates.some((candidate) => isSafeSingleTitleMatch(query, candidate));
 };
 
+const pendingDetails = new Map<string, Promise<MangaKatanaDetails>>();
+
 export const mangaKatanaSource: LocalSourceAdapter<MangaKatanaDetails, MangaPage[]> & {
     getChapters(id: string): Promise<MangaChapter[]>;
     getList(path: '/latest' | '/new-manga' | '/manga', page?: number): Promise<MangaKatanaList>;
@@ -309,15 +311,21 @@ export const mangaKatanaSource: LocalSourceAdapter<MangaKatanaDetails, MangaPage
         if (cached && Date.now() - cached.timestamp < DETAILS_CACHE_TTL) {
             return cached.data;
         }
-        const url = `${BASE_URL}/manga/${id}`;
-        const html = await getText(url, { Referer: BASE_URL });
-        if (!html.trim()) throw new Error('MangaKatana returned an empty details response');
-        const document = parseHtml(html);
-        const details = parseDetailsFromDocument(id, url, document);
-        if (details.chapters.length > 0) {
-            detailsCache.set(id, { data: details, timestamp: Date.now() });
-        }
-        return details;
+        const pending = pendingDetails.get(id);
+        if (pending) return pending;
+        const request = (async () => {
+            const url = `${BASE_URL}/manga/${id}`;
+            const html = await getText(url, { Referer: BASE_URL });
+            if (!html.trim()) throw new Error('MangaKatana returned an empty details response');
+            const document = parseHtml(html);
+            const details = parseDetailsFromDocument(id, url, document);
+            if (details.chapters.length > 0) {
+                detailsCache.set(id, { data: details, timestamp: Date.now() });
+            }
+            return details;
+        })().finally(() => pendingDetails.delete(id));
+        pendingDetails.set(id, request);
+        return request;
     },
 
     async getChapters(id) {

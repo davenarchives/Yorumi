@@ -569,7 +569,9 @@ export const mangaService = {
     async getTop100Manga(): Promise<Manga[]> {
         return fetchWithCache('manga-top-100-v2', LIST_CACHE_TTL, async () => {
             const [homeSections, anilistTop100] = await Promise.all([
-                mangaService.getHomeSections().catch(() => null),
+                USES_LOCAL_SOURCES
+                    ? mangaService.getTopManga().then(({ data }) => ({ top: data })).catch(() => null)
+                    : mangaService.getHomeSections().catch(() => null),
                 getLocalAniListTop100Manga().then((items) => items.map(mapAnilistToManga)).catch(() => [] as Manga[]),
             ]);
 
@@ -1178,10 +1180,11 @@ export const mangaService = {
                 const triedNormalized = new Set<string>();
                 const seedHasTitles = Boolean(seedManga && (seedManga.title || seedManga.title_english || seedManga.title_romaji));
                 const [localDetails, initialSourceDetails] = await Promise.all([
-                    mangaService.getMangaDetails(id),
+                    mangaService.getMangaDetails(id).catch(() => ({ data: null })),
                     seedHasTitles ? resolveLocalMangaKatanaDetails(seedManga!, triedNormalized) : Promise.resolve(null),
                 ]);
-                const mapped = (localDetails.data || seedManga || null) as HydratedManga | null;
+                const base = localDetails.data || seedManga;
+                const mapped = base ? { ...base } as HydratedManga : null;
                 if (!mapped) return mapped;
 
                 const sourceDetails = initialSourceDetails || await resolveLocalMangaKatanaDetails(mapped, triedNormalized);

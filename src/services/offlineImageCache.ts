@@ -56,7 +56,17 @@ export function isOfflineEnv(): boolean {
     return typeof navigator !== 'undefined' && !navigator.onLine;
 }
 
+const cacheImagePending = new Map<string, Promise<string>>();
+
 export async function cacheImage(url: string): Promise<string> {
+    const pending = cacheImagePending.get(url);
+    if (pending) return pending;
+    const request = cacheImageOnce(url).finally(() => cacheImagePending.delete(url));
+    cacheImagePending.set(url, request);
+    return request;
+}
+
+async function cacheImageOnce(url: string): Promise<string> {
     const rawUrl = String(url || '').trim();
     if (!rawUrl || rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) {
         return rawUrl;
@@ -120,7 +130,17 @@ export async function cacheImage(url: string): Promise<string> {
     }
 }
 
+const getCachedImagePending = new Map<string, Promise<string | null>>();
+
 export async function getCachedImage(url: string): Promise<string | null> {
+    const pending = getCachedImagePending.get(url);
+    if (pending) return pending;
+    const request = getCachedImageOnce(url).finally(() => getCachedImagePending.delete(url));
+    getCachedImagePending.set(url, request);
+    return request;
+}
+
+async function getCachedImageOnce(url: string): Promise<string | null> {
     const rawUrl = String(url || '').trim();
     if (!rawUrl) return null;
     if (rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) return rawUrl;
@@ -177,7 +197,7 @@ export async function prefetchImages(urls: (string | undefined | null)[]): Promi
     const BATCH_SIZE = 4;
     for (let i = 0; i < unvisited.length; i += BATCH_SIZE) {
         const batch = unvisited.slice(i, i + BATCH_SIZE);
-        await Promise.all(batch.map((url) => cacheImage(url).catch(() => url)));
+        await Promise.all(batch.map(async (url) => await getCachedImage(url) || cacheImage(url).catch(() => url)));
     }
 }
 

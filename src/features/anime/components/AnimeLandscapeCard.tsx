@@ -126,7 +126,7 @@ const AnimeLandscapeCard: React.FC<AnimeLandscapeCardProps> = ({
     const [isMobile] = useState(isMobileViewport);
     const [isInView, setIsInView] = useState(() => isMobile || !key || backdropMemoryCache.has(key));
     const [tmdbBackdrop, setTmdbBackdrop] = useState<string | null>(() => {
-        if (!key) return null;
+        if (isMobile || !key) return null;
         return backdropMemoryCache.get(key) || tmdbService.getCachedBackdropForAnime(anime, 'w780') || null;
     });
 
@@ -177,7 +177,7 @@ const AnimeLandscapeCard: React.FC<AnimeLandscapeCardProps> = ({
     }, [anime, isInView, isMobile, key]);
 
     const displayTitle = getDisplayTitle(anime as unknown as Record<string, unknown>, language);
-    const resolvedBackdrop =
+    const resolvedBackdrop = isMobile ? null :
         tmdbBackdrop ||
         (key ? backdropMemoryCache.get(key) || null : null) ||
         tmdbService.getCachedBackdropForAnime(anime, 'w780');
@@ -189,6 +189,7 @@ const AnimeLandscapeCard: React.FC<AnimeLandscapeCardProps> = ({
     const rawLandscapeImage = resolvedBackdrop || fallbackBanner;
     const imageUrl = rawLandscapeImage ? getDisplayImageUrl(rawLandscapeImage) : '';
     const posterUrl =
+        (isMobile && window.devicePixelRatio <= 2 && anime.images?.jpg?.image_url) ||
         anime.images?.jpg?.large_image_url ||
         anime.images?.jpg?.image_url ||
         anime.anilist_cover_image ||

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useLocation } from 'react-router-dom';
+import { isMobileShell } from '../../../platform/runtime';
 import type { ExploreCandidate, ExploreInteractionEvent, ExploreSession } from './types';
 import { candidatePoolService } from './candidatePoolService';
 import { recommendationEngine } from './recommendationEngine';
@@ -31,18 +31,27 @@ const persistBlockedTrailer = (trailerId: string) => {
     }
 };
 
-export function useExploreFeed() {
-    const location = useLocation();
-    const [feed, setFeed] = useState<ExploreCandidate[]>([]);
-    const [sessionVersion, setSessionVersion] = useState(0);
-    const [loading, setLoading] = useState(true);
-    const [loadingMore, setLoadingMore] = useState(false);
-    const [hasMore, setHasMore] = useState(true);
+let resume: {
+    feed: ExploreCandidate[];
+    pool: ExploreCandidate[];
+    session: ExploreSession;
+    hasMore: boolean;
+    index: number;
+    at: number;
+} | null = null;
 
-    const sessionRef = useRef<ExploreSession | null>(null);
-    const candidatePoolRef = useRef<ExploreCandidate[]>([]);
+export function useExploreFeed() {
+    const [snapshot] = useState(() => isMobileShell() && resume && Date.now() - resume.at < 600_000 ? resume : null);
+    const [feed, setFeed] = useState<ExploreCandidate[]>(snapshot?.feed ?? []);
+    const [sessionVersion, setSessionVersion] = useState(0);
+    const [loading, setLoading] = useState(!snapshot);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [hasMore, setHasMore] = useState(snapshot?.hasMore ?? true);
+
+    const sessionRef = useRef<ExploreSession | null>(snapshot?.session ?? null);
+    const candidatePoolRef = useRef<ExploreCandidate[]>(snapshot?.pool ?? []);
     const sessionRequestIdRef = useRef(0);
-    const activeIndexRef = useRef(0);
+    const activeIndexRef = useRef(snapshot?.index ?? 0);
     const slideStartTimeRef = useRef<number>(Date.now());
     const isPausedRef = useRef(false);
 
@@ -105,13 +114,20 @@ export function useExploreFeed() {
         }
     }, []);
 
-    /**
-     * Detects genuine page-entry: Every time location.key changes (navigating to Explore from
-     * Details, Library, Search, etc.) or on initial mount, initialize a fresh feed.
-     */
     useEffect(() => {
-        void initFreshSession();
-    }, [location.key, initFreshSession]);
+        if (!snapshot) void initFreshSession();
+    }, [snapshot, initFreshSession]);
+
+    useEffect(() => {
+        if (!isMobileShell()) return;
+        return () => {
+            const session = sessionRef.current;
+            resume = session && feed.length ? {
+                session, feed, pool: candidatePoolRef.current, hasMore,
+                index: Math.min(activeIndexRef.current, feed.length - 1), at: Date.now(),
+            } : null;
+        };
+    }, [feed, hasMore]);
 
     /**
      * Listen for manual refresh requests (e.g. clicking Explore icon in sidebar while already on /explore)
@@ -240,6 +256,7 @@ export function useExploreFeed() {
     return {
         feed,
         sessionVersion,
+        restoredIndex: snapshot?.index ?? 0,
         loading,
         loadingMore,
         hasMore,

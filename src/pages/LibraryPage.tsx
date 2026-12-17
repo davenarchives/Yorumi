@@ -1,3 +1,4 @@
+import { matchesSearchTitle } from '../utils/searchIntelligence';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Tv, BookOpen, BookText, Play, Search, SlidersHorizontal, MoreVertical, ArrowUp, Check, Plus, FolderInput, Trash2, CheckCheck, Download } from 'lucide-react';
@@ -498,7 +499,9 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
             const animeDownloadGroups = new Map<string, typeof downloads>();
             downloads.forEach((download) => {
                 const key = String(download.animeId || download.animeTitle).trim();
-                animeDownloadGroups.set(key, [...(animeDownloadGroups.get(key) || []), download]);
+                const group = animeDownloadGroups.get(key);
+                if (group) group.push(download);
+                else animeDownloadGroups.set(key, [download]);
             });
             animeDownloadGroups.forEach((group, key) => {
                 const first = group[0];
@@ -518,7 +521,6 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
                         ...(existing?.state || {}),
                         fromDownloads: isOffline,
                         animeTitle: offlineMeta?.title || first.animeTitle,
-                        downloadedEpisodes: group,
                         anime: {
                             ...(existingAnime || {}),
                             id: existingAnime?.id || offlineMeta?.anilistId || getStoredAnilistId(key),
@@ -555,7 +557,9 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
             const mangaDownloadGroups = new Map<string, typeof mangaDownloads>();
             mangaDownloads.forEach((download) => {
                 const key = String(download.mangaId || download.mangaTitle).trim();
-                mangaDownloadGroups.set(key, [...(mangaDownloadGroups.get(key) || []), download]);
+                const group = mangaDownloadGroups.get(key);
+                if (group) group.push(download);
+                else mangaDownloadGroups.set(key, [download]);
             });
             mangaDownloadGroups.forEach((group, key) => {
                 const first = group[0];
@@ -565,7 +569,7 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
                 items.set(existing?.id || key, {
                     ...(existing || {}), id: existing?.id || key, title: first.mangaTitle, image: existing?.image || first.mangaImage,
                     count: isOffline ? group.length : existing?.count, route: existing?.route || `/manga/details/${encodeURIComponent(key)}`,
-                    state: { ...(existing?.state || {}), fromDownloads: isOffline, downloadedChapters: group, manga: { ...(existingManga || {}), id: existingManga?.id || key, mal_id: existingManga?.mal_id || key, scraper_id: existingManga?.scraper_id || key, title: first.mangaTitle, title_english: first.mangaTitle, images: { jpg: { image_url: existing?.image || first.mangaImage, large_image_url: existing?.image || first.mangaImage } } } },
+                    state: { ...(existing?.state || {}), fromDownloads: isOffline, manga: { ...(existingManga || {}), id: existingManga?.id || key, mal_id: existingManga?.mal_id || key, scraper_id: existingManga?.scraper_id || key, title: first.mangaTitle, title_english: first.mangaTitle, images: { jpg: { image_url: existing?.image || first.mangaImage, large_image_url: existing?.image || first.mangaImage } } } },
                 });
             });
         } else {
@@ -1064,13 +1068,13 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
         const isBuiltInCategory = isWatchlistCategory || isFavoritesCategory;
         const category = isBuiltInCategory ? null : activeCategories[activeTab].find((entry) => entry.id === activeCategoryId);
         const categoryIds = category ? new Set(category.itemIds) : null;
-        const query = normalizeLibraryTitle(searchQuery);
+        const query = searchQuery.trim();
         const filtered = mobileLibraryItems.filter((item) => {
             if (downloadedOnly && !item.downloaded) return false;
             if (isWatchlistCategory && !item.watchlisted) return false;
             if (isFavoritesCategory && !item.favorited) return false;
             if (categoryIds && !categoryIds.has(item.id)) return false;
-            if (query && !normalizeLibraryTitle(item.title).includes(query)) return false;
+            if (query && !matchesSearchTitle(query, item.title)) return false;
             for (const filter of activeFilters) {
                 if (filter === 'downloaded' && !item.downloaded) return false;
                 if (filter === 'started' && !item.started) return false;

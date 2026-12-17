@@ -53,25 +53,17 @@ export default function ReadingCardArtwork({
                 className="relative h-full w-full overflow-hidden rounded-[16px] bg-[#14151c]"
                 style={effectiveBadge ? { maskImage: `url(#${maskId})`, WebkitMaskImage: `url(#${maskId})` } : undefined}
             >
-                {/* Mobile portrait poster */}
-                {posterSrc && (
-                    <img
-                        src={getDisplayImageUrl(posterSrc)}
-                        alt={title}
-                        className="md:hidden h-full w-full object-cover object-top transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-                        loading="lazy"
-                        decoding="async"
-                    />
-                )}
-                {/* Desktop landscape banner */}
                 {desktopSrc && (
-                    <img
-                        src={getDisplayImageUrl(desktopSrc)}
-                        alt={title}
-                        className="hidden md:block h-full w-full object-cover object-top transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-                        loading="lazy"
-                        decoding="async"
-                    />
+                    <picture>
+                        <source media="(max-width: 767px)" srcSet={getDisplayImageUrl(posterSrc)} />
+                        <img
+                            src={getDisplayImageUrl(desktopSrc)}
+                            alt={title}
+                            className="block h-full w-full object-cover object-top transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+                            loading="lazy"
+                            decoding="async"
+                        />
+                    </picture>
                 )}
             </div>
 

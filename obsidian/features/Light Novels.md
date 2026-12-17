@@ -40,7 +40,8 @@ catalog/search identity
 - Keep provider IDs/slugs stable across details and reader navigation.
 - Reader back/title navigation should return to the canonical novel details route; desktop reader overlays begin below the title bar.
 - Bulk downloads must remain concurrency-bounded to avoid source throttling.
-- NovelBin requests are start-rate-limited across backend, mobile, and Tauri HTTP paths for `/search` and HTML pages, while `/ajax/chapter-list?slug=...` is probed directly from candidate title slugs before falling back to search (with AllNovelFull fallback when NovelBin has no match; its current search layout is parsed alongside the legacy layout).
-- NovelBin details reuse cached or `chaptersOnly` AJAX chapter lists when rich metadata is already available from AniList or curated lists, and offline caches reject empty chapter payloads.
+- The local novelbin adapter keeps anf: IDs but requests novgo.net directly. The backend uses the same host. Native details use independent provider loops with a shared 15-second title lookup deadline. Each alternates slug checks and title queries, stops on a blocked host and reuses a verified page once within 15 seconds. Resolution cache keys use v8 locally and v5 on the backend.
+- Cached and downloaded chapters remain visible while refreshing. Empty results can be retried. Identical AniList queries share one pending request.
+- Native details prefer the full chapter option list before paginated and inline fallbacks, and offline caches reject empty chapter payloads.
 
 See [[architecture/Content Identity and Mapping]] and [[features/Downloads and Offline]].

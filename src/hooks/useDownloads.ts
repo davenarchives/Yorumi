@@ -1,3 +1,4 @@
+import { addDownloadedSeries } from '../utils/downloadLibrary';
 import { useState, useEffect, useCallback } from 'react';
 import { downloadService, isDownloadAnimeIdMatch, isDownloadTitleMatch, type DownloadedEpisode, type ActiveDownloadProgress } from '../services/downloadService';
 import type { SubtitleTrack } from '../types/stream';
@@ -15,6 +16,41 @@ let animeDownloadQueue: Promise<void> = Promise.resolve();
 
 function notifyListeners() {
     listeners.forEach((fn) => fn());
+}
+
+// Reserve all selected episodes before resolving streams. URLs are resolved only
+// near the front of the queue so expiring links are not held for an entire series.
+export function reserveEpisodes(animeId: string, animeTitle: string, cover: string, episodes: { number: number; title: string }[]) {
+    const reservations = new Map<number, ActiveDownloadProgress>();
+    for (const ep of episodes) {
+        const key = downloadService.getEpisodeKey(animeId, ep.number);
+        const current = activeDownloadsMap.get(key);
+        if (current && current.status !== 'error') continue;
+        const row: ActiveDownloadProgress = {
+            animeId, animeTitle, cover, episodeNumber: ep.number, episodeTitle: ep.title,
+            status: 'queued', progress: 0, receivedBytes: 0, totalBytes: 0,
+        };
+        activeDownloadsMap.set(key, row);
+        reservations.set(ep.number, row);
+    }
+    notifyListeners();
+    return (number: number, action: 'check' | 'claim' | 'fail', error?: string) => {
+        const key = downloadService.getEpisodeKey(animeId, number);
+        const row = reservations.get(number);
+        if (!row || activeDownloadsMap.get(key) !== row) return false;
+        if (action === 'claim') activeDownloadsMap.delete(key);
+        if (action === 'fail') {
+            const failed = { ...row, status: 'error' as const, error };
+            activeDownloadsMap.set(key, failed);
+            notifyListeners();
+            setTimeout(() => {
+                if (activeDownloadsMap.get(key) !== failed) return;
+                activeDownloadsMap.delete(key);
+                notifyListeners();
+            }, 15_000);
+        }
+        return true;
+    };
 }
 
 export function useDownloads() {
@@ -184,7 +220,10 @@ export function useDownloads() {
             const key = downloadService.getEpisodeKey(params.animeId, params.episodeNumber);
             const legacyKey = downloadService.getLegacyEpisodeKey(params.animeId, params.episodeNumber, params.animeTitle);
 
+            const existing = activeDownloadsMap.get(key);
+            if (existing && existing.status !== 'error') return;
             const initialProg: ActiveDownloadProgress = {
+                cover: params.animeImage,
                 animeId: params.animeId,
                 animeTitle: params.animeTitle,
                 episodeNumber: params.episodeNumber,
@@ -199,8 +238,8 @@ export function useDownloads() {
             notifyListeners();
 
             const runDownload = async () => {
-                if (!activeDownloadsMap.has(key)) return undefined;
-                const startedProgress: ActiveDownloadProgress = { ...initialProg, status: 'downloading' };
+                if (activeDownloadsMap.get(key) !== initialProg) return undefined;
+                let startedProgress: ActiveDownloadProgress = { ...initialProg, status: 'downloading' };
                 activeDownloadsMap.set(key, startedProgress);
                 activeDownloadsMap.set(legacyKey, startedProgress);
                 notifyListeners();
@@ -215,12 +254,14 @@ export function useDownloads() {
 
                 try {
                     const downloaded = await downloadService.downloadStream(params, (progress) => {
-                        if (!activeDownloadsMap.has(key)) return;
+                        if (activeDownloadsMap.get(key) !== startedProgress) return;
                         const enriched: ActiveDownloadProgress = {
                             ...progress,
+                            cover: params.animeImage,
                             animeTitle: progress.animeTitle || params.animeTitle,
                             episodeTitle: progress.episodeTitle || params.episodeTitle,
                         };
+                        startedProgress = enriched;
                         activeDownloadsMap.set(key, enriched);
                         activeDownloadsMap.set(legacyKey, enriched);
                         notifyListeners();
@@ -229,26 +270,28 @@ export function useDownloads() {
                         }
                     });
 
-                    if (!activeDownloadsMap.has(key)) {
-                        void downloadService.deleteDownload(params.animeId, params.episodeNumber).catch(() => {});
+                    if (activeDownloadsMap.get(key) !== startedProgress) {
+                        await downloadService.deleteDownload(params.animeId, params.episodeNumber).catch(() => {});
                         return undefined;
                     }
 
+                    addDownloadedSeries('anime', params.animeId, params.animeTitle, params.animeImage);
                     void completeDownloadNotification({ ...notificationBase, progress: 100 });
                     window.dispatchEvent(new CustomEvent('yorumi-downloads-updated'));
 
-                // Clear from active after completion delay
+                    const completed = activeDownloadsMap.get(key);
                     setTimeout(() => {
-                        activeDownloadsMap.delete(key);
-                        activeDownloadsMap.delete(legacyKey);
+                        if (activeDownloadsMap.get(key) === completed) activeDownloadsMap.delete(key);
+                        if (activeDownloadsMap.get(legacyKey) === completed) activeDownloadsMap.delete(legacyKey);
                         notifyListeners();
                     }, 1500);
 
                     return downloaded;
                 } catch (error) {
-                    if (!activeDownloadsMap.has(key)) return undefined;
+                    if (activeDownloadsMap.get(key) !== startedProgress) return undefined;
                     console.error('Download failed:', error);
                     const failedProgress: ActiveDownloadProgress = {
+                        ...initialProg,
                         animeId: params.animeId,
                         episodeNumber: params.episodeNumber,
                         progress: 0,
@@ -262,8 +305,8 @@ export function useDownloads() {
                     notifyListeners();
                     void failDownloadNotification({ ...notificationBase, progress: 0, message: failedProgress.error || 'Download failed' });
                     setTimeout(() => {
-                        activeDownloadsMap.delete(key);
-                        activeDownloadsMap.delete(legacyKey);
+                        if (activeDownloadsMap.get(key) === failedProgress) activeDownloadsMap.delete(key);
+                        if (activeDownloadsMap.get(legacyKey) === failedProgress) activeDownloadsMap.delete(legacyKey);
                         notifyListeners();
                     }, 10_000);
                     throw error;
@@ -280,8 +323,9 @@ export function useDownloads() {
     const cancelDownload = useCallback((animeId: string, episodeNumber: number, animeTitle?: string) => {
         const key = downloadService.getEpisodeKey(animeId, episodeNumber);
         const legacyKey = animeTitle ? downloadService.getLegacyEpisodeKey(animeId, episodeNumber, animeTitle) : '';
+        const current = activeDownloadsMap.get(key);
         activeDownloadsMap.delete(key);
-        if (legacyKey) activeDownloadsMap.delete(legacyKey);
+        if (legacyKey && activeDownloadsMap.get(legacyKey) === current) activeDownloadsMap.delete(legacyKey);
         downloadService.cancelDownload(animeId, episodeNumber);
         notifyListeners();
     }, []);

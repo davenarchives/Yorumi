@@ -1,3 +1,4 @@
+import { matchesSearchTitle } from '../utils/searchIntelligence';
 import axios from 'axios';
 import type { LightNovel, LNChapter, LNChapterContent, NovelEditionKind } from '../types/ln';
 import { API_BASE, USES_LOCAL_SOURCES } from '../config/api';
@@ -6,7 +7,7 @@ import { getDisplayImageUrl } from '../utils/image';
 import { fetchWithOfflineFallback, getOfflineData } from './offlineCache';
 import { POPULAR_KOREAN_NOVELS, POPULAR_CHINESE_NOVELS } from './lnData';
 import { buildYorumiId } from '../utils/contentIdentity';
-import { detectNovelEdition, isConfirmedNovelMatch, normalizeNovelTitle } from '../utils/novelIdentity';
+import { detectNovelEdition, foldNovelAccents, isConfirmedNovelMatch } from '../utils/novelIdentity';
 import { postJson } from '../platform/nativeHttp';
 
 const ANILIST_URL = 'https://graphql.anilist.co';
@@ -19,8 +20,17 @@ const apiClient = axios.create({
 const cacheMap = new Map<string, { data: any; timestamp: number }>();
 const CACHE_TTL = 15 * 60 * 1000; // 15 minutes
 
-const fetchAniList = async (query: string, variables: any = {}) => {
+const pendingQueries = new Map<string, ReturnType<typeof loadAniList>>();
+const fetchAniList = (query: string, variables: Record<string, unknown> = {}) => {
     const key = JSON.stringify({ query, variables });
+    const pending = pendingQueries.get(key);
+    if (pending) return pending;
+    const request = loadAniList(key, query, variables).finally(() => pendingQueries.delete(key));
+    pendingQueries.set(key, request);
+    return request;
+};
+
+const loadAniList = async (key: string, query: string, variables: Record<string, unknown>) => {
     const cached = cacheMap.get(key);
     if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
         return cached.data;
@@ -450,7 +460,7 @@ export const lnService = {
             return String(curatedHit.scraper_id);
         }
 
-        const key = `ln_v7_resolve_${expectedEdition}_${latinTitles.join('_')}`;
+        const key = `ln_v8_resolve_${expectedEdition}_${latinTitles.join('_')}`;
         const memCached = cacheMap.get(key);
         if (memCached && Date.now() - memCached.timestamp < CACHE_TTL && memCached.data) {
             return memCached.data as string;
@@ -458,14 +468,6 @@ export const lnService = {
 
         return fetchWithOfflineFallback(key, async () => {
             if (USES_LOCAL_SOURCES) {
-                // 1. Fast slug probe directly against AllNovelFull + NovelFire (prefers -ln / -light-novel for JP LNs)
-                const probedId = await novelBinSource.probeByTitles(latinTitles, expectedEdition);
-                if (probedId) {
-                    cacheMap.set(key, { data: probedId, timestamp: Date.now() });
-                    return probedId;
-                }
-
-                // 2. Fallback to cleaned search queries across AllNovelFull + NovelFire
                 const searchQueries: string[] = [];
                 const addQuery = (q: string) => {
                     const cleaned = q
@@ -479,45 +481,16 @@ export const lnService = {
                 };
                 for (const title of latinTitles) {
                     addQuery(title);
+                    addQuery(foldNovelAccents(title));
                     const noSo = title.replace(/^so\s+/i, '');
                     if (noSo !== title) addQuery(noSo);
                     const colonBase = title.split(/[:–—―]/)[0]?.trim() || '';
                     if (colonBase.length >= 4 && colonBase !== title) addQuery(colonBase);
                 }
 
-                let webNovelFallback: string | null = null;
-                for (const query of searchQueries.slice(0, 4)) {
-                    const results = await novelBinSource.search(query);
-                    const confirmedLightNovel = results.find(
-                        (candidate) =>
-                            isConfirmedNovelMatch(latinTitles, candidate.title, expectedEdition) &&
-                            detectNovelEdition(candidate.title) !== 'web-novel'
-                    );
-                    const neutralMatch = results.find(
-                        (candidate) =>
-                            isConfirmedNovelMatch(latinTitles, candidate.title, 'unknown') &&
-                            detectNovelEdition(candidate.title) !== 'web-novel'
-                    );
-                    const exactMatch = results.find(
-                        (candidate) =>
-                            latinTitles.some((title) => normalizeNovelTitle(title) === normalizeNovelTitle(candidate.title)) &&
-                            (expectedEdition !== 'light-novel' || detectNovelEdition(candidate.title) !== 'web-novel')
-                    );
-                    const match = confirmedLightNovel || neutralMatch || exactMatch;
-                    if (match?.id) {
-                        cacheMap.set(key, { data: match.id, timestamp: Date.now() });
-                        return match.id;
-                    }
-                    if (!webNovelFallback) {
-                        const wnCandidate = results.find((candidate) => isConfirmedNovelMatch(latinTitles, candidate.title, 'unknown'));
-                        if (wnCandidate?.id) webNovelFallback = wnCandidate.id;
-                    }
-                }
-                if (webNovelFallback) {
-                    cacheMap.set(key, { data: webNovelFallback, timestamp: Date.now() });
-                    return webNovelFallback;
-                }
-                return null;
+                const resolved = await novelBinSource.probeByTitles(latinTitles, expectedEdition, searchQueries.slice(0, 4));
+                if (resolved) cacheMap.set(key, { data: resolved, timestamp: Date.now() });
+                return resolved;
             }
             try {
                 const { data } = await apiClient.post('/ln/resolve', { titles: latinTitles });
@@ -556,7 +529,7 @@ export const lnService = {
             async () => {
                 if (USES_LOCAL_SOURCES) {
                     try {
-                        const details = await novelBinSource.getDetailsFast(scraperId, chaptersOnly);
+                        const details = await novelBinSource.getDetailsFast(scraperId, chaptersOnly, refresh);
                         const payload = {
                             ...details,
                             chapters: details.chapters.map((chapter) => ({
@@ -701,9 +674,7 @@ export const lnService = {
             // Local curated matches
             const lowerTerm = trimmed.toLowerCase();
             const curatedMatches = [...POPULAR_KOREAN_NOVELS, ...POPULAR_CHINESE_NOVELS].filter((item) =>
-                item.title.toLowerCase().includes(lowerTerm) ||
-                (item.title_english && item.title_english.toLowerCase().includes(lowerTerm)) ||
-                (item.title_romaji && item.title_romaji.toLowerCase().includes(lowerTerm)) ||
+                matchesSearchTitle(trimmed, item.title, item.title_english, item.title_romaji, item.title_native, ...(item.synonyms || [])) ||
                 (item.synopsis && item.synopsis.toLowerCase().includes(lowerTerm))
             );
 

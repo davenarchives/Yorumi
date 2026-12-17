@@ -1,3 +1,4 @@
+import { USES_LOCAL_SOURCES } from '../../../config/api';
 import React, { useState, useEffect, useCallback } from 'react';
 import useEmblaCarousel from 'embla-carousel-react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -25,7 +26,9 @@ const PopularManhwa: React.FC<PopularManhwaProps> = ({ onMangaClick }) => {
     useEffect(() => {
         const fetchManhwa = async () => {
             try {
-                const data = (await mangaService.getHomeSections()).manhwa;
+                const data = USES_LOCAL_SOURCES
+                    ? (await mangaService.getPopularManhwa()).data
+                    : (await mangaService.getHomeSections()).manhwa;
                 if (data) {
                     setManhwaList(data.slice(0, 10));
                     setLoading(false);

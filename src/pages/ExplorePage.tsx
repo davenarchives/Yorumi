@@ -73,6 +73,7 @@ export default function ExplorePage() {
         feed,
         loading,
         sessionVersion,
+        restoredIndex,
         loadMore,
         refreshFeed,
         logInteraction,
@@ -81,10 +82,12 @@ export default function ExplorePage() {
         handleSlideChange,
     } = useExploreFeed();
 
-    const [activeIndex, setActiveIndex] = useState(0);
+    const [activeIndex, setActiveIndex] = useState(restoredIndex);
+    const [startedId, setStartedId] = useState<number | null>(null);
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    const allowNext = !connection?.saveData && !['slow-2g', '2g', '3g'].includes(connection?.effectiveType ?? '');
     const [isMuted, setIsMuted] = useState(false);
     const [isPaused, setIsPaused] = useState(false);
-    const [playingTrailers, setPlayingTrailers] = useState<Set<number>>(() => new Set());
     const [failedTrailers, setFailedTrailers] = useState<Set<number>>(() => new Set());
     const [expandedSynopsisIds, setExpandedSynopsisIds] = useState<Set<number>>(() => new Set());
     const [selectedAnimeForEpisodes, setSelectedAnimeForEpisodes] = useState<ExploreCandidate | null>(null);
@@ -155,14 +158,12 @@ export default function ExplorePage() {
     }, [logInteraction]);
 
     const containerRef = useRef<HTMLDivElement>(null);
-    const cardRefs = useRef<(HTMLElement | null)[]>([]);
     const iframeRefs = useRef<Map<number, HTMLIFrameElement>>(new Map());
     const isPausedRef = useRef(false);
     const isDetailsSheetOpenRef = useRef(false);
     const isMutedRef = useRef(false);
-    const visualIndexRef = useRef(0);
+    const visualIndexRef = useRef(restoredIndex);
     const scrollSettleTimerRef = useRef<number | null>(null);
-    const prewarmedTrailersRef = useRef<Set<number>>(new Set());
     const playingTrailersRef = useRef<Set<number>>(new Set());
     const trailerWatchdogsRef = useRef<Map<number, number>>(new Map());
     const lastResetVideoIdRef = useRef<number | null>(null);
@@ -192,18 +193,22 @@ export default function ExplorePage() {
     }, []);
 
     useLayoutEffect(() => {
-        if (!sessionVersion) return;
+        if (!sessionVersion) {
+            const el = containerRef.current;
+            if (el && restoredIndex) el.scrollTop = restoredIndex * el.clientHeight;
+            return;
+        }
+        setStartedId(null);
         containerRef.current?.scrollTo({ top: 0, behavior: 'instant' });
         visualIndexRef.current = 0;
-        prewarmedTrailersRef.current.clear();
         lastResetVideoIdRef.current = null;
         setActiveIndex(0);
         setIsPaused(false);
         isPausedRef.current = false;
         setFailedTrailers(new Set());
-        setPlayingTrailers(new Set());
+        playingTrailersRef.current.clear();
         setExpandedSynopsisIds(new Set());
-    }, [sessionVersion]);
+    }, [sessionVersion, restoredIndex]);
 
     useEffect(() => {
         isPausedRef.current = isPaused;
@@ -213,12 +218,22 @@ export default function ExplorePage() {
         isMutedRef.current = isMuted;
     }, [isMuted]);
 
-    useEffect(() => {
-        playingTrailersRef.current = playingTrailers;
-    }, [playingTrailers]);
+    // Keep the same trailer snapped when immersive mode changes the viewport height.
+    useLayoutEffect(() => {
+        const container = containerRef.current;
+        if (!container || typeof ResizeObserver === 'undefined') return;
+        let height = container.clientHeight;
+        const observer = new ResizeObserver(() => {
+            if (!container.clientHeight || height === container.clientHeight) return;
+            height = container.clientHeight;
+            container.scrollTop = visualIndexRef.current * height;
+        });
+        observer.observe(container);
+        return () => observer.disconnect();
+    }, [feed.length]);
 
     const wasFullscreenRef = useRef(false);
-    useEffect(() => {
+    useLayoutEffect(() => {
         const isFullscreen = fullscreenAnimeId !== null;
         document.body.classList.toggle('yorumi-explore-fullscreen', isFullscreen);
         if (!isFullscreen) {
@@ -233,6 +248,7 @@ export default function ExplorePage() {
         }
 
         wasFullscreenRef.current = true;
+        if (scrollSettleTimerRef.current !== null) window.clearTimeout(scrollSettleTimerRef.current);
         void enterLandscapePlayerMode();
         if (!isMobileShell() && !document.fullscreenElement) {
             void document.documentElement.requestFullscreen?.().catch(() => undefined);
@@ -299,15 +315,8 @@ export default function ExplorePage() {
 
     const handleUnplayableTrailer = useCallback((animeId: number) => {
         clearTrailerWatchdog(animeId);
-        prewarmedTrailersRef.current.delete(animeId);
         setFailedTrailers((prev) => (prev.has(animeId) ? prev : new Set(prev).add(animeId)));
-        setPlayingTrailers((prev) => {
-            if (!prev.has(animeId)) return prev;
-            const next = new Set(prev);
-            next.delete(animeId);
-            return next;
-        });
-
+        playingTrailersRef.current.delete(animeId);
         const idx = feed.findIndex((item) => item.id === animeId);
         const anime = idx !== -1 ? feed[idx] : undefined;
         // Remove from feed when it's the active or upcoming preloaded slide (never shift scroll position for slides above activeIndex)
@@ -325,8 +334,8 @@ export default function ExplorePage() {
         const timer = window.setTimeout(() => {
             trailerWatchdogsRef.current.delete(animeId);
             if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-            if (!iframeRefs.current.has(animeId)) return;
-            if (playingTrailersRef.current.has(animeId) || prewarmedTrailersRef.current.has(animeId)) return;
+            if (document.hidden || isDetailsSheetOpenRef.current || feed[visualIndexRef.current]?.id !== animeId || !iframeRefs.current.has(animeId)) return;
+            if (playingTrailersRef.current.has(animeId)) return;
             // Don't drop active slide if user manually paused it
             if (feed[activeIndex]?.id === animeId && isPausedRef.current) return;
             handleUnplayableTrailer(animeId);
@@ -347,7 +356,6 @@ export default function ExplorePage() {
         const targetAnime = feed[targetIndex];
         if (!targetAnime) return;
         const targetId = targetAnime.id;
-        const nextId = feed[targetIndex + 1]?.id ?? null;
 
         iframeRefs.current.forEach((frame, id) => {
             const win = frame.contentWindow;
@@ -355,21 +363,16 @@ export default function ExplorePage() {
             const send = (func: string, args: unknown[] = []) =>
                 win.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
 
-            if (id === targetId) {
-                // Jump straight to 0:00 while already playing silently — starts from beginning with ZERO pause/play icon!
+            if (id === targetId && !document.hidden && !isDetailsSheetOpenRef.current) {
                 if (lastResetVideoIdRef.current !== id) {
                     lastResetVideoIdRef.current = id;
                     send('seekTo', [0, true]);
                 }
                 send(isMutedRef.current ? 'mute' : 'unMute');
                 send('setPlaybackRate', [1]);
-                // Only call playVideo if not already playing silently (avoids YouTube flashing its center play/pause icon)
                 if (!playingTrailersRef.current.has(id)) {
                     send('playVideo');
                 }
-            } else if (id === nextId) {
-                // Keep the next slide playing silently so it slides in live with ZERO pause/play overlay icon
-                send('mute');
             } else {
                 send('mute');
                 send('pauseVideo');
@@ -417,72 +420,28 @@ export default function ExplorePage() {
             activateTrailerImmediate(newIndex);
         }
 
-        // Commit React state + mount next preloaded iframe once scroll snap settles
-        if (scrollSettleTimerRef.current !== null) {
-            window.clearTimeout(scrollSettleTimerRef.current);
-        }
+        // WebView fires scrollend at each snap even during a continuous fling.
+        // Switch a ready player immediately above, but don't construct embeds for skipped cards.
+        if (scrollSettleTimerRef.current !== null) window.clearTimeout(scrollSettleTimerRef.current);
         scrollSettleTimerRef.current = window.setTimeout(() => {
             scrollSettleTimerRef.current = null;
-            const settledIndex = Math.max(
-                0,
-                Math.min(feed.length - 1, Math.round((container.scrollTop || 0) / containerHeight))
-            );
-            visualIndexRef.current = settledIndex;
-            setActiveIndex((prev) => {
-                if (prev !== settledIndex) {
-                    isPausedRef.current = false;
-                    setIsPaused(false);
-                    handleSlideChange(settledIndex);
-                }
-                return settledIndex;
-            });
-            if (settledIndex >= feed.length - 3) {
-                void loadMore();
+            const index = visualIndexRef.current;
+            if (index !== activeIndex) {
+                isPausedRef.current = false;
+                setIsPaused(false);
+                handleSlideChange(index);
+                setActiveIndex(index);
             }
-        }, 120);
-    }, [activateTrailerImmediate, feed.length, handleSlideChange, loadMore]);
+            if (index >= feed.length - 3) void loadMore();
+        }, isMobileShell() ? 280 : 120);
+    }, [activeIndex, activateTrailerImmediate, feed.length, handleSlideChange, loadMore]);
 
-    // Native scrollend listener for instant settle commit on modern Android WebView / Chromium
-    useEffect(() => {
-        const container = containerRef.current;
-        if (!container) return;
-        const onScrollEnd = () => {
-            if (scrollSettleTimerRef.current !== null) {
-                window.clearTimeout(scrollSettleTimerRef.current);
-                scrollSettleTimerRef.current = null;
-            }
-            const containerHeight = container.clientHeight;
-            if (containerHeight <= 0 || feed.length === 0) return;
-            const settledIndex = Math.max(
-                0,
-                Math.min(feed.length - 1, Math.round(container.scrollTop / containerHeight))
-            );
-            const exactTop = settledIndex * containerHeight;
-            if (Math.abs(container.scrollTop - exactTop) > 4) {
-                container.scrollTo({ top: exactTop, behavior: 'instant' });
-            }
-            visualIndexRef.current = settledIndex;
-            setActiveIndex((prev) => {
-                if (prev !== settledIndex) {
-                    isPausedRef.current = false;
-                    setIsPaused(false);
-                    handleSlideChange(settledIndex);
-                }
-                return settledIndex;
-            });
-            if (settledIndex >= feed.length - 3) {
-                void loadMore();
-            }
-        };
-        container.addEventListener('scrollend', onScrollEnd);
-        return () => {
-            container.removeEventListener('scrollend', onScrollEnd);
-            if (scrollSettleTimerRef.current !== null) {
-                window.clearTimeout(scrollSettleTimerRef.current);
-                scrollSettleTimerRef.current = null;
-            }
-        };
-    }, [feed.length, handleSlideChange, loadMore]);
+    useEffect(() => () => {
+        if (scrollSettleTimerRef.current !== null) {
+            window.clearTimeout(scrollSettleTimerRef.current);
+            scrollSettleTimerRef.current = null;
+        }
+    }, [sessionVersion]);
 
     // Reset pause state synchronously when changing slides.
     useLayoutEffect(() => {
@@ -622,17 +581,18 @@ export default function ExplorePage() {
 
     useEffect(() => {
         const win = window as Window & { __yorumiCloseExploreDetails?: (() => void) | null };
-        if (isDetailsSheetOpen) {
-            win.__yorumiCloseExploreDetails = closeDetailsSheet;
-        } else if (win.__yorumiCloseExploreDetails === closeDetailsSheet) {
-            win.__yorumiCloseExploreDetails = null;
+        const close = fullscreenAnimeId !== null ? () => setFullscreenAnimeId(null)
+            : selectedAnimeForEpisodes ? () => setSelectedAnimeForEpisodes(null)
+            : closeDetailsSheet;
+        if (isDetailsSheetOpen || fullscreenAnimeId !== null || selectedAnimeForEpisodes) {
+            win.__yorumiCloseExploreDetails = close;
         }
         return () => {
-            if (win.__yorumiCloseExploreDetails === closeDetailsSheet) {
+            if (win.__yorumiCloseExploreDetails === close) {
                 win.__yorumiCloseExploreDetails = null;
             }
         };
-    }, [isDetailsSheetOpen, closeDetailsSheet]);
+    }, [isDetailsSheetOpen, closeDetailsSheet, fullscreenAnimeId, selectedAnimeForEpisodes]);
 
     useEffect(() => () => resetMobileShellShift(), []);
 
@@ -878,36 +838,28 @@ export default function ExplorePage() {
         };
     }, [clearHoldTimer]);
 
-    // Keep the next slide playing silently so it slides in live without YouTube's pause/play icon.
     useEffect(() => {
         const activeId = feed[activeIndex]?.id ?? null;
-        const nextId = feed[activeIndex + 1]?.id ?? null;
         const slideChanged = activeId !== null && activeId !== lastActiveIdRef.current;
         if (slideChanged) {
             lastActiveIdRef.current = activeId;
+            if (playingTrailersRef.current.has(activeId)) setStartedId(activeId);
             setTrailerProgress({ current: 0, duration: 0 });
         }
 
         iframeRefs.current.forEach((frame, id) => {
-            const active = activeId === id;
-            const isNext = nextId === id;
+            const active = activeId === id && feed[visualIndexRef.current]?.id === id && !document.hidden && !isDetailsSheetOpenRef.current;
             const send = (func: string, args: unknown[] = []) => frame.contentWindow?.postMessage(
                 JSON.stringify({ event: 'command', func, args }), '*'
             );
             send(active && !isMuted ? 'unMute' : 'mute');
             send('setPlaybackRate', [1]);
             if (active) {
-                prewarmedTrailersRef.current.delete(id);
                 if (slideChanged && lastResetVideoIdRef.current !== id) {
                     lastResetVideoIdRef.current = id;
                     send('seekTo', [0, true]);
                 }
                 if (!isPausedRef.current && !playingTrailersRef.current.has(id)) {
-                    send('playVideo');
-                }
-            } else if (isNext) {
-                // Keep next slide playing silently (no pauseVideo -> no center || icon!)
-                if (!playingTrailersRef.current.has(id)) {
                     send('playVideo');
                 }
             } else {
@@ -918,12 +870,19 @@ export default function ExplorePage() {
     }, [activeIndex, feed, isMuted]);
 
     useEffect(() => {
-        const nearby = new Set(feed.slice(Math.max(0, activeIndex - 1), activeIndex + 3).map(item => item.id));
-        setPlayingTrailers(prev => new Set([...prev].filter(id => nearby.has(id))));
-        for (const id of Array.from(prewarmedTrailersRef.current)) {
-            if (!nearby.has(id)) prewarmedTrailersRef.current.delete(id);
-        }
-    }, [activeIndex, feed]);
+        const onVisibility = () => {
+            if (!document.hidden && !isPausedRef.current && !isDetailsSheetOpenRef.current) {
+                activateTrailerImmediate(visualIndexRef.current);
+            } else if (document.hidden) {
+                iframeRefs.current.forEach(frame => frame.contentWindow?.postMessage(
+                    JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }), '*'
+                ));
+                playingTrailersRef.current.clear();
+            }
+        };
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => document.removeEventListener('visibilitychange', onVisibility);
+    }, [activateTrailerImmediate]);
 
     // Lightweight handshake with active YouTube player until playback starts
     useEffect(() => {
@@ -931,7 +890,7 @@ export default function ExplorePage() {
         if (!currentAnime) return;
 
         const pingPlayer = () => {
-            if (isDetailsSheetOpenRef.current) return;
+            if (document.hidden || isDetailsSheetOpenRef.current || feed[visualIndexRef.current]?.id !== currentAnime.id) return;
             const activeFrame = iframeRefs.current.get(currentAnime.id);
             if (!activeFrame?.contentWindow) return;
             activeFrame.contentWindow.postMessage(JSON.stringify({ event: 'listening' }), '*');
@@ -956,9 +915,13 @@ export default function ExplorePage() {
         };
 
         pingPlayer();
-        const interval = setInterval(pingPlayer, 1500);
-        return () => clearInterval(interval);
-    }, [activeIndex, feed, isMuted]);
+        const interval = setInterval(pingPlayer, 750);
+        if (!playingTrailersRef.current.has(currentAnime.id)) armTrailerWatchdog(currentAnime.id, 12_000);
+        return () => {
+            clearInterval(interval);
+            clearTrailerWatchdog(currentAnime.id);
+        };
+    }, [activeIndex, armTrailerWatchdog, clearTrailerWatchdog, feed, isMuted]);
 
     // Seamless TikTok-style auto-looping without replay screen or native playlist buttons
     useEffect(() => {
@@ -975,17 +938,13 @@ export default function ExplorePage() {
                 const playerState = data?.event === 'onStateChange' ? (data.info ?? data.data) : data?.info?.playerState;
                 const activeVisualIndex = visualIndexRef.current;
                 const activeVisualId = feed[activeVisualIndex]?.id ?? feed[activeIndex]?.id;
-                const nextVisualId = feed[activeVisualIndex + 1]?.id ?? feed[activeIndex + 1]?.id;
                 if (data?.event === 'onReady') {
                     const frame = iframeRefs.current.get(playerId);
-                    if (playerId === activeVisualId) {
+                    if (playerId === activeVisualId && !document.hidden && !isDetailsSheetOpenRef.current) {
                         frame?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: isMutedRef.current ? 'mute' : 'unMute', args: [] }), '*');
                         if (!isPausedRef.current && !playingTrailersRef.current.has(playerId)) {
                             frame?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }), '*');
                         }
-                    } else if (playerId === nextVisualId) {
-                        // Keep next slide muted & playing silently so YouTube never shows its center pause/play icon
-                        frame?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
                     } else {
                         frame?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
                         frame?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }), '*');
@@ -1003,33 +962,18 @@ export default function ExplorePage() {
                 }
                 if (playerState === 2 || playerState === '2') {
                     playingTrailersRef.current.delete(playerId);
-                    setPlayingTrailers(prev => {
-                        if (!prev.has(playerId)) return prev;
-                        const next = new Set(prev);
-                        next.delete(playerId);
-                        return next;
-                    });
                 }
                 if (playerState === 1 || playerState === '1') {
                     clearTrailerWatchdog(playerId);
-                    if (isDetailsSheetOpenRef.current) {
+                    if (playerId !== activeVisualId || document.hidden || isPausedRef.current || isDetailsSheetOpenRef.current) {
                         const frame = iframeRefs.current.get(playerId);
                         frame?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
                         frame?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }), '*');
                         playingTrailersRef.current.delete(playerId);
                         return;
                     }
+                    if (feed[activeIndex]?.id === playerId) setStartedId(playerId);
                     playingTrailersRef.current.add(playerId);
-                    setPlayingTrailers(prev => prev.has(playerId) ? prev : new Set(prev).add(playerId));
-                    const frame = iframeRefs.current.get(playerId);
-                    if (playerId === nextVisualId) {
-                        // Next slide is live & playing silently — keep muted, do NOT pause (prevents center || icon)
-                        prewarmedTrailersRef.current.add(playerId);
-                        frame?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
-                    } else if (playerId !== activeVisualId) {
-                        frame?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
-                        frame?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }), '*');
-                    }
                 }
                 const currentAnime = feed[activeIndex];
                 if (!currentAnime) return;
@@ -1038,6 +982,7 @@ export default function ExplorePage() {
 
                 if (event.source && event.source !== currentFrame.contentWindow) return;
 
+                if (playerId !== activeVisualId || document.hidden || isDetailsSheetOpenRef.current) return;
                 if (data?.event === 'infoDelivery' && data.info) {
                     const nextCurrent = !isScrubbingRef.current && typeof data.info.currentTime === 'number'
                         ? data.info.currentTime
@@ -1187,14 +1132,21 @@ export default function ExplorePage() {
                 /* Scroll Container — native 60fps snap physics without CSS scroll-smooth fighting touch flings */
                 <div
                     ref={containerRef}
-                    onScroll={handleScroll}
+                    onScroll={fullscreenAnimeId === null ? handleScroll : undefined}
                     className="w-full h-full overflow-x-hidden overflow-y-scroll snap-y snap-mandatory overscroll-y-contain no-scrollbar"
-                    style={{ scrollSnapType: 'y mandatory', WebkitOverflowScrolling: 'touch' }}
+                    style={{ scrollSnapType: 'y mandatory', WebkitOverflowScrolling: 'touch', overflowY: fullscreenAnimeId !== null ? 'hidden' : undefined }}
                 >
                     {feed.map((anime, index) => {
                         const isActive = index === activeIndex;
-                        // Keep adjacent trailers mounted & pre-buffered (prev, active, next on mobile; prev..+2 on desktop) for instant TikTok-style playback
-                        const preloadTrailer = (isMobileShell() ? index >= activeIndex - 1 && index <= activeIndex + 1 : index >= activeIndex - 1 && index <= activeIndex + 2) && anime.trailer && !failedTrailers.has(anime.id);
+                        if (Math.abs(index - activeIndex) > 1) {
+                            return (
+                                <section key={`${anime.id}-${index}`} aria-label={anime.title} className="w-full h-full snap-start snap-always shrink-0 bg-black flex items-end p-5 pb-16">
+                                    <span className="text-white font-bold line-clamp-2">{anime.title}</span>
+                                </section>
+                            );
+                        }
+                        const preloadTrailer = (isActive || (allowNext && startedId === feed[activeIndex]?.id && index === activeIndex + 1))
+                            && anime.trailer && !failedTrailers.has(anime.id);
                         const animeIdStr = String(anime.id);
                         const inWatchlist = isInWatchList(animeIdStr);
                         const favorited = isFavorite(animeIdStr);
@@ -1233,7 +1185,6 @@ export default function ExplorePage() {
                         return (
                             <section
                                 key={`${anime.id}-${index}`}
-                                ref={(el) => { cardRefs.current[index] = el; }}
                                 aria-label={anime.title}
                                 className="w-full h-full snap-start snap-always relative overflow-hidden bg-black flex items-center justify-center shrink-0 will-change-transform after:absolute after:inset-x-0 after:bottom-0 after:h-1 after:bg-black after:z-40 after:pointer-events-none"
                             >
@@ -1242,7 +1193,7 @@ export default function ExplorePage() {
                                         className={
                                             isFullscreen
                                                 ? 'fixed inset-0 w-full h-full z-[2147483647] bg-black flex items-center justify-center overflow-hidden'
-                                                : 'w-full -mt-12 md:mt-0 flex flex-col items-center md:contents'
+                                                : 'explore-trailer w-full -mt-12 md:mt-0 flex flex-col items-center md:contents'
                                         }
                                     >
                                         <div
@@ -1258,7 +1209,6 @@ export default function ExplorePage() {
                                                         iframeRefs.current.set(anime.id, el);
                                                     } else {
                                                         iframeRefs.current.delete(anime.id);
-                                                        clearTrailerWatchdog(anime.id);
                                                     }
                                                 }}
                                                 onLoad={(e) => {
@@ -1269,29 +1219,26 @@ export default function ExplorePage() {
                                                     }
                                                     const activeVisualIndex = visualIndexRef.current;
                                                     const activeVisualId = feed[activeVisualIndex]?.id ?? feed[activeIndex]?.id;
-                                                    const nextVisualId = feed[activeVisualIndex + 1]?.id ?? feed[activeIndex + 1]?.id;
                                                     const isVisualActive = anime.id === activeVisualId;
-                                                    if (isVisualActive && !isPausedRef.current) {
+                                                    if (isVisualActive && !document.hidden && !isDetailsSheetOpenRef.current && !isPausedRef.current) {
+                                                        win?.postMessage(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }), '*');
                                                         win?.postMessage(JSON.stringify({ event: 'command', func: isMutedRef.current ? 'mute' : 'unMute', args: [] }), '*');
-                                                    } else if (anime.id === nextVisualId) {
-                                                        // Already autoplay=1&mute=1 — leave playing silently so YouTube never shows center || / ▶ bezel
-                                                        win?.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
                                                     } else {
                                                         win?.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
                                                         win?.postMessage(JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }), '*');
                                                     }
                                                     // Auto-remove region-blocked / dead trailers that never start playing
-                                                    armTrailerWatchdog(anime.id, isVisualActive ? 5500 : 7500);
+                                                    if (isVisualActive) armTrailerWatchdog(anime.id, 7500);
                                                 }}
                                                 src={
                                                     getRuntimePlatform() === 'ios'
                                                         ? `https://yorumi.cloud/embed.html?v=${encodeURIComponent(anime.trailer!.id)}`
-                                                        : `https://www.youtube-nocookie.com/embed/${anime.trailer!.id}?autoplay=1&mute=1&controls=0&playsinline=1&rel=0&modestbranding=1&showinfo=0&disablekb=1&fs=0&iv_load_policy=3&cc_load_policy=0&enablejsapi=1${/^https?:\/\//i.test(window.location.origin) ? `&origin=${encodeURIComponent(window.location.origin)}` : ''}&vq=hd1080`
+                                                        : `https://www.youtube-nocookie.com/embed/${anime.trailer!.id}?autoplay=0&mute=1&controls=0&playsinline=1&rel=0&modestbranding=1&showinfo=0&disablekb=1&fs=0&iv_load_policy=3&cc_load_policy=0&enablejsapi=1${/^https?:\/\//i.test(window.location.origin) ? `&origin=${encodeURIComponent(window.location.origin)}` : ''}`
                                                 }
                                                 title={anime.title}
                                                 className={
                                                     isFullscreen
-                                                        ? 'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[152%] h-[176%] pointer-events-none select-none opacity-100'
+                                                        ? 'absolute inset-0 w-full h-full pointer-events-none select-none opacity-100'
                                                         : 'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[152%] h-[176%] md:w-[120vw] md:h-[67.5vw] md:min-h-[120%] md:min-w-[213.4vh] object-cover pointer-events-none select-none opacity-100'
                                                 }
                                                 allow="autoplay; encrypted-media; picture-in-picture"
@@ -1334,7 +1281,7 @@ export default function ExplorePage() {
 
                                         {/* TikTok-style Full screen pill button directly below 16:9 trailer on mobile (always rendered so video never shifts on settle) */}
                                         {!isFullscreen && (
-                                            <div className="mt-4 flex justify-center md:hidden relative z-30">
+                                            <div className="explore-fullscreen-button mt-4 flex justify-center md:hidden relative z-30">
                                                 <button
                                                     type="button"
                                                     onClick={(e) => {
@@ -1532,7 +1479,7 @@ export default function ExplorePage() {
 
                                 {/* Top Right Controls: Refresh Session & Sound (desktop & tablet landscape) */}
                                 <div
-                                    className="hidden md:flex absolute top-4 right-5 md:right-8 z-30 items-center gap-2"
+                                    className={`hidden ${isFullscreen ? '' : 'md:flex'} absolute top-4 right-5 md:right-8 z-30 items-center gap-2`}
                                     style={isMobileShell() ? { top: 'calc(max(env(safe-area-inset-top, 0px), 16px) + 0.5rem)' } : undefined}
                                 >
                                     <button
@@ -1916,7 +1863,7 @@ export default function ExplorePage() {
 
             {/* Mobile Bottom Progress Bar (portaled to document.body so it sits ON TOP of the navbar border line without clipping) */}
             {typeof document !== 'undefined' &&
-                fullscreenAnimeId === null &&
+                fullscreenAnimeId === null && !isDrawerOpen &&
                 isPaused &&
                 feed[activeIndex] &&
                 createPortal(
@@ -1972,7 +1919,7 @@ export default function ExplorePage() {
                         onPointerCancel={() => {
                             isScrubbingRef.current = false;
                         }}
-                        className="md:hidden fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom,0px)-1.5px)] z-[2147483605] px-2 pt-5 pb-0 cursor-pointer touch-none"
+                        className="md:hidden fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-[2147483605] mx-2 pt-5 pb-2 cursor-pointer touch-none"
                     >
                         <div className="relative w-full h-[3px] rounded-full bg-white/25">
                             <div

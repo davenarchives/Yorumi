@@ -139,3 +139,22 @@ test('continue watching restores the provider-qualified anime identity', async (
     assert.equal(getAnimeDetailsRouteId(buildContinueAnime(history)), 'mal-123');
     assert.equal(getAnimeDetailsRouteId(buildContinueAnime({ ...history, animeId: 'tmdb-99' })), 'tmdb-99');
 });
+
+test('continue watching supplies episode rows without treating planned totals or absolute numbers as released seasons', async () => {
+    const { buildContinueAnime } = await import('../src/utils/continueWatchingAnime');
+    const history = {
+        animeId: '123', anilistId: 456, episodeId: '10', episodeNumber: 10,
+        timestamp: 1, lastWatched: 1, animeTitle: 'Example 2', animeImage: 'banner',
+        totalCount: 12, mediaStatus: 'FINISHED',
+    };
+    assert.equal(buildContinueAnime(history).episodes, 12);
+    const airing = buildContinueAnime({ ...history, mediaStatus: 'RELEASING' });
+    assert.equal(airing.episodes, null);
+    assert.equal(airing.resumeEpisodeNumber, 10);
+    assert.equal(airing.latestEpisode, undefined);
+    const legacy = buildContinueAnime({ ...history, totalCount: undefined, mediaStatus: undefined });
+    assert.equal(legacy.resumeEpisodeNumber, 10);
+    const absolute = buildContinueAnime({ ...history, episodeNumber: 22, seasonEpisodeNumber: 10 });
+    assert.equal(absolute.resumeEpisodeNumber, undefined);
+    assert.equal(absolute.episodes, null);
+});

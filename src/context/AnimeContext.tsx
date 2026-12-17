@@ -1,3 +1,4 @@
+import { getHomeSeason } from '../utils/animeSeason';
 import { createContext, useContext, useState, useRef, useEffect, type ReactNode } from 'react';
 import type { Anime, Episode } from '../types/anime';
 import { animeService } from '../services/animeService';
@@ -12,7 +13,7 @@ import {
     isSupportedScraperSessionId,
 } from '../utils/animeNavigation';
 import { setLocalStorageWithCleanup } from '../utils/localStorageQuota';
-import { USES_LOCAL_SOURCES } from '../config/api';
+import { HAS_CONFIGURED_API, USES_LOCAL_SOURCES } from '../config/api';
 import { getLocalHiAnimeEpisodes } from '../platform/sources/hianime';
 
 interface AnimeContextType {
@@ -127,16 +128,17 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
     const HOME_TTL_MONTH = 10 * 60 * 1000;
 
     // Synchronous cache hydration for instant first render
-    const cachedTopTenInit = readHomeCache<{ day: Anime[]; week: Anime[]; month: Anime[] }>('top-ten', HOME_TTL_TOPTEN);
-    const cachedSpotlightInit = readHomeCache<Anime[]>('spotlight', HOME_TTL_SPOTLIGHT);
-    const cachedLatestInit = readHomeCache<Anime[]>('latest-updates', HOME_TTL_LATEST);
-    const cachedTrendingInit = readHomeCache<Anime[]>('trending', HOME_TTL_TRENDING);
-    const cachedSeasonInit = readHomeCache<Anime[]>('popular-season', HOME_TTL_SEASON);
-    const cachedMonthInit = readHomeCache<Anime[]>('popular-month', HOME_TTL_MONTH);
-    const cachedTopRatedInit = readHomeCache<Anime[]>('top-rated', HOME_TTL_SEASON);
-    const cachedMoviesInit = readHomeCache<Anime[]>('anime-movies', HOME_TTL_SEASON);
-    const cachedUpcomingInit = readHomeCache<Anime[]>('upcoming-v2', HOME_TTL_SEASON);
-    const cachedAiringInit = readHomeCache<Anime[]>('airing-v2', HOME_TTL_SEASON);
+    const [cachedTopTenInit] = useState(() => readHomeCache<{ day: Anime[]; week: Anime[]; month: Anime[] }>('top-ten', HOME_TTL_TOPTEN));
+    const [cachedSpotlightInit] = useState(() => readHomeCache<Anime[]>('spotlight', HOME_TTL_SPOTLIGHT));
+    const [cachedLatestInit] = useState(() => readHomeCache<Anime[]>('latest-updates', HOME_TTL_LATEST));
+    const [cachedTrendingInit] = useState(() => readHomeCache<Anime[]>('trending', HOME_TTL_TRENDING));
+    const seasonCacheKey = `popular-season-${getHomeSeason().key}`;
+    const [cachedSeasonInit] = useState(() => readHomeCache<Anime[]>(seasonCacheKey, HOME_TTL_SEASON));
+    const [cachedMonthInit] = useState(() => readHomeCache<Anime[]>('popular-month', HOME_TTL_MONTH));
+    const [cachedTopRatedInit] = useState(() => readHomeCache<Anime[]>('top-rated', HOME_TTL_SEASON));
+    const [cachedMoviesInit] = useState(() => readHomeCache<Anime[]>('anime-movies', HOME_TTL_SEASON));
+    const [cachedUpcomingInit] = useState(() => readHomeCache<Anime[]>('upcoming-v2', HOME_TTL_SEASON));
+    const [cachedAiringInit] = useState(() => readHomeCache<Anime[]>('airing-v2', HOME_TTL_SEASON));
 
     // Data State — pre-filled from cache when available
     const [topAnime, setTopAnime] = useState<Anime[]>([]);
@@ -324,7 +326,7 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
     };
 
     // SessionStorage-backed episode cache (survives in-app navigation)
-    const EPISODE_CACHE_PREFIX = 'yorumi_ep_cache_v8';
+    const EPISODE_CACHE_PREFIX = 'yorumi_ep_cache_v9';
     const readEpisodeSessionCache = (animeKey: string): { session: string; episodes: Episode[] } | null => {
         try {
             const raw = sessionStorage.getItem(`${EPISODE_CACHE_PREFIX}:${animeKey}`);
@@ -549,7 +551,45 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
 
     // --- Actions ---
 
+    useEffect(() => {
+        let current = getHomeSeason().key;
+        let active = true;
+        const refreshSeason = () => {
+            const { key } = getHomeSeason();
+            if (key === current) return;
+            current = key;
+            setPopularSeason([]);
+            setPopularSeasonLoading(true);
+            void animeService.getPopularThisSeason(1, 24).then(({ data }) => {
+                if (active && current === key) setPopularSeason(data || []);
+            }).catch(console.warn).finally(() => {
+                if (active && current === key) setPopularSeasonLoading(false);
+            });
+        };
+        const timer = window.setInterval(refreshSeason, 60000);
+        document.addEventListener('visibilitychange', refreshSeason);
+        return () => {
+            active = false;
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', refreshSeason);
+        };
+    }, []);
+
+    const homeRequest = useRef<{ key: string; promise: Promise<void> } | null>(null);
+    const lastBundle = useRef({ key: '', at: 0 });
     const fetchHomeData = async () => {
+        if (homeRequest.current?.key === seasonCacheKey) return homeRequest.current.promise;
+        if (lastBundle.current.key === seasonCacheKey && Date.now() - lastBundle.current.at < 60_000) return;
+        const promise = loadHomeData();
+        homeRequest.current = { key: seasonCacheKey, promise };
+        try {
+            await promise;
+        } finally {
+            if (homeRequest.current?.promise === promise) homeRequest.current = null;
+        }
+    };
+
+    const loadHomeData = async () => {
         const HOME_TTL = {
             spotlight: 10 * 60 * 1000,
             latestUpdates: 10 * 60 * 1000,
@@ -585,10 +625,10 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
                 }
                 applied = true;
             }
-            if (Array.isArray(fast?.popularSeason) && fast.popularSeason.length > 0) {
+            if (seasonCacheKey === `popular-season-${getHomeSeason().key}` && Array.isArray(fast?.popularSeason) && fast.popularSeason.length > 0) {
                 setPopularSeason(fast.popularSeason);
                 setPopularSeasonLoading(false);
-                writeHomeCache('popular-season', fast.popularSeason);
+                writeHomeCache(seasonCacheKey, fast.popularSeason);
                 applied = true;
             }
             if (Array.isArray(fast?.popularMonth) && fast.popularMonth.length > 0) {
@@ -656,7 +696,7 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
             setTrendingAnime(cachedTrending);
             setTrendingLoading(false);
         }
-        const cachedSeason = readHomeCache<Anime[]>('popular-season', HOME_TTL.popularSeason);
+        const cachedSeason = readHomeCache<Anime[]>(seasonCacheKey, HOME_TTL.popularSeason);
         if (cachedSeason?.length) {
             setPopularSeason(cachedSeason);
             setPopularSeasonLoading(false);
@@ -683,18 +723,15 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
         // Try fast bundle with a short budget; don't stall fallback path.
         const fastBundlePromise = animeService.getHomeFastData()
             .then((fast) => {
-                applyFastHomeData(fast);
+                if (applyFastHomeData(fast) && hasAnimeItems(fast?.spotlightAnime)) {
+                    lastBundle.current = { key: seasonCacheKey, at: Date.now() };
+                }
                 return fast;
             })
             .catch((error) => {
                 console.warn('[AnimeContext] Fast home bundle unavailable, using fallback fetches', error);
                 return null;
             });
-        const fastBundle = await Promise.race<any | null>([
-            fastBundlePromise,
-            new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2000)),
-        ]);
-
         const fetchSpotlight = async () => {
             if (spotlightAnime.length >= 3) {
                 setSpotlightLoading(false);
@@ -776,7 +813,7 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
 
         const fetchPopular = async () => {
             if (popularSeason.length > 0) return;
-            const cached = readHomeCache<Anime[]>('popular-season', HOME_TTL.popularSeason);
+            const cached = readHomeCache<Anime[]>(seasonCacheKey, HOME_TTL.popularSeason);
             if (cached && cached.length > 0) {
                 setPopularSeason(cached);
                 setPopularSeasonLoading(false);
@@ -785,9 +822,9 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
             }
             try {
                 const pData = await animeService.getPopularThisSeason(1, 24);
-                if (pData?.data) {
+                if (pData?.data && seasonCacheKey === `popular-season-${getHomeSeason().key}`) {
                     setPopularSeason(pData.data);
-                    writeHomeCache('popular-season', pData.data);
+                    writeHomeCache(seasonCacheKey, pData.data);
                 }
             } catch (e) { console.error(e); }
             finally { setPopularSeasonLoading(false); }
@@ -839,12 +876,15 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
             finally { setTopTenLoading(false); }
         };
 
-        const tasks: Promise<void>[] = [];
+        const tasks: Promise<void>[] = [fetchLatestUpdates()];
+        const fastBundle = await Promise.race<any | null>([
+            fastBundlePromise,
+            new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2000)),
+        ]);
 
         if (!hasAnimeItems(fastBundle?.spotlightAnime)) {
             tasks.push(fetchSpotlight());
         }
-        tasks.push(fetchLatestUpdates());
         if (!Array.isArray(fastBundle?.trendingAnime) || fastBundle.trendingAnime.length < HOME_TRENDING_MIN_ITEMS) {
             tasks.push(fetchTrending());
         }
@@ -1209,7 +1249,12 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
 
         }
 
-        if (!session) {
+        // Standalone installs have no /scraper API. Native playback can use
+        // numbered episodes directly when the released count is known.
+        const localCount = getExpectedEpisodeCount(anime) || (String(anime.type || '').toUpperCase() === 'MOVIE' ? 1 : 0);
+        if (USES_LOCAL_SOURCES && (!HAS_CONFIGURED_API || localCount > 0)) {
+            session = null;
+        } else if (!session) {
             session = await resolveSessionBySearch();
         }
 
@@ -1329,7 +1374,7 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
             }
         }
         if (USES_LOCAL_SOURCES) {
-            const count = getExpectedEpisodeCount(anime) || (String(anime.type || '').toUpperCase() === 'MOVIE' ? 1 : 0);
+            const count = localCount;
             if (count > 0) {
                 const metaList = Array.isArray(anime.episodeMetadata) ? anime.episodeMetadata : [];
                 const syntheticEps: Episode[] = Array.from({ length: count }, (_, i) => {
@@ -1361,13 +1406,14 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
                         snapshot: meta?.thumbnail,
                     };
                 });
-                const localSession = `local:anime:${anime.id || anime.mal_id || anime.title}`;
+                const localSession = `local:anime:${cacheKey || anime.title}`;
                 if (cacheKey) scraperSessionCache.current.set(cacheKey, localSession);
                 episodesCache.current.set(localSession, syntheticEps);
                 if (cacheKey) writeEpisodeSessionCache(cacheKey, localSession, syntheticEps);
                 return { session: localSession, eps: syntheticEps };
             }
 
+            if (!anime.title?.trim()) return { session: null, eps: [] };
             const altTitles = [
                 anime.title_english,
                 anime.title_romaji,
@@ -1383,7 +1429,7 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
                         episodeNumber: String(m.epNumber),
                         title: m.title || `Episode ${m.epNumber}`,
                     }));
-                    const localSession = `local:hianime:${anime.id || anime.mal_id || anime.title}`;
+                    const localSession = `local:hianime:${cacheKey || anime.title}`;
                     if (cacheKey) scraperSessionCache.current.set(cacheKey, localSession);
                     episodesCache.current.set(localSession, localEps);
                     if (cacheKey) writeEpisodeSessionCache(cacheKey, localSession, localEps);
@@ -1661,7 +1707,7 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
             if (!detailsId && !anime.title) throw new Error('Could not identify anime ID');
 
             let fastPromiseSettled = false;
-            const fastPromise = detailsId && !isMappedSeasonRequest ? animeService.getAnimeDetailsFast(detailsId, currentAnime?.type)
+            const fastPromise = detailsId && !isMappedSeasonRequest && !USES_LOCAL_SOURCES ? animeService.getAnimeDetailsFast(detailsId, currentAnime?.type)
                 .catch(() => null)
                 .finally(() => {
                     fastPromiseSettled = true;

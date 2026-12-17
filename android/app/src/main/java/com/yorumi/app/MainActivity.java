@@ -91,6 +91,13 @@ public class MainActivity extends BridgeActivity {
         if (getBridge() == null) return;
         getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
             @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                // Startup callbacks can run against the blank WebView before the app loads.
+                dispatchNetworkStateToWebView(isNetworkConnected());
+            }
+
+            @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 try {
                     Uri uri = request != null ? request.getUrl() : null;
@@ -186,7 +193,8 @@ public class MainActivity extends BridgeActivity {
                 Network active = cm.getActiveNetwork();
                 if (active == null) return false;
                 NetworkCapabilities caps = cm.getNetworkCapabilities(active);
-                return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
             }
             android.net.NetworkInfo info = cm.getActiveNetworkInfo();
             return info != null && info.isConnected();
@@ -197,8 +205,8 @@ public class MainActivity extends BridgeActivity {
 
     private void dispatchNetworkStateToWebView(boolean online) {
         if (getBridge() == null || getBridge().getWebView() == null) return;
-        String js = "window.__YORUMI_ONLINE__=" + (online ? "true" : "false") + ";" +
-            "window.dispatchEvent(new CustomEvent('yorumi-network-change',{detail:{online:" + (online ? "true" : "false") + "}}));";
+        String js = "if(window.__YORUMI_ONLINE__!==" + online + "){window.__YORUMI_ONLINE__=" + online + ";" +
+            "window.dispatchEvent(new CustomEvent('yorumi-network-change',{detail:{online:" + (online ? "true" : "false") + "}}));}";
         getBridge().getWebView().post(() -> getBridge().getWebView().evaluateJavascript(js, null));
     }
 

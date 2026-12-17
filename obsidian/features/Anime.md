@@ -16,6 +16,9 @@ source_paths:
 
 ## Entry Points
 
+- Local home v44 renders AniList independently of AllManga recent releases. The provider initializes saved sections once and coalesces concurrent requests. A successful spotlight suppresses repeat home loads for one minute within the same season. Episode art starts near the viewport. Downloads still save episode metadata and thumbnails.
+- The home seasonal row uses `src/utils/animeSeason.ts` for the lineup, release-date window and cache keys. Preview the upcoming broadcast quarter one month early (December, March, June and September), using the premiere year. Recheck on app visibility changes and once a minute. Browse opens the same season/year.
+
 - Mobile anime details hide the hero poster while preserving its vertical space, hide the round back action, and show episodes as compact thumbnail-and-metadata rows.
 
 - On narrow screens, each anime spotlight logo moves with its artwork; metadata and synopsis update on selection while action buttons and carousel indicators remain stationary.
@@ -38,7 +41,8 @@ source_paths:
 
 ## Data Flow
 
-- Continue Watching preserves saved AniList and MAL IDs for details navigation. Older bare numeric history IDs were saved MAL-first and are resolved through AniZip when available; saved poster artwork seeds details while metadata loads.
+- Continue Watching stays available during home loading and preserves saved AniList and MAL IDs for details navigation. Older bare numeric history IDs were saved MAL-first and are resolved through AniZip when available. Saved artwork and completed-series counts seed details. When counts are unknown, a saved episode number can supply provisional rows unless it conflicts with season numbering. It never sets the provider count or latest release.
+- Native episode loading uses numbered rows when the released count is known. With no configured API, unknown counts go directly to local HiAnime lookup. Native details use one full metadata request instead of also requesting fast details.
 
 ```text
 route identity

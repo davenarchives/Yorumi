@@ -23,10 +23,10 @@ export default function ExploreEpisodesDrawer({ anime, isOpen, onClose }: Explor
     const [loading, setLoading] = useState(false);
     const [displayLimit, setDisplayLimit] = useState(50);
     const [watchedEpisodeNumbers, setWatchedEpisodeNumbers] = useState<Set<number>>(() => new Set());
-    const [dragY, setDragY] = useState(0);
-    const [isDragging, setIsDragging] = useState(false);
-    const dragStartYRef = useRef<number | null>(null);
-    const dragStartTimeRef = useRef<number>(0);
+    const sheetRef = useRef<HTMLElement>(null);
+    const listRef = useRef<HTMLDivElement>(null);
+    const closeRef = useRef(onClose);
+    useEffect(() => { closeRef.current = onClose; }, [onClose]);
 
     // Match Android system navigation bar color and hide mobile navbar while open
     useEffect(() => {
@@ -35,8 +35,6 @@ export default function ExploreEpisodesDrawer({ anime, isOpen, onClose }: Explor
         }).YorumiNative;
 
         if (!isOpen || !anime) {
-            setDragY(0);
-            setIsDragging(false);
             document.documentElement.classList.remove('explore-episodes-open');
             document.body.classList.remove('explore-episodes-open');
             window.dispatchEvent(new CustomEvent('yorumi-explore-episodes-toggle', { detail: { open: false } }));
@@ -56,32 +54,79 @@ export default function ExploreEpisodesDrawer({ anime, isOpen, onClose }: Explor
         };
     }, [isOpen, anime]);
 
-    const handleDragStart = (clientY: number) => {
-        dragStartYRef.current = clientY;
-        dragStartTimeRef.current = Date.now();
-        setIsDragging(true);
-    };
-
-    const handleDragMove = (clientY: number) => {
-        if (dragStartYRef.current === null) return;
-        const delta = Math.max(0, clientY - dragStartYRef.current);
-        setDragY(delta);
-    };
-
-    const handleDragEnd = () => {
-        if (dragStartYRef.current === null) return;
-        const elapsed = Math.max(1, Date.now() - dragStartTimeRef.current);
-        const velocity = dragY / elapsed;
-        dragStartYRef.current = null;
-        setIsDragging(false);
-
-        if (dragY > 110 || velocity > 0.55) {
-            setDragY(0);
-            onClose();
-        } else {
-            setDragY(0);
-        }
-    };
+    useEffect(() => {
+        const sheet = sheetRef.current;
+        const list = listRef.current;
+        if (!sheet || !list || !isOpen) return;
+        let start: { y: number; x: number; time: number } | null = null;
+        let offset = 0;
+        let closing = false;
+        let timer = 0;
+        const begin = (x: number, y: number) => {
+            if (closing || window.innerWidth >= 768) return;
+            start = { x, y, time: performance.now() };
+            offset = 0;
+        };
+        const move = (x: number, y: number, event: Event) => {
+            if (!start) return;
+            const dy = y - start.y;
+            if (!offset && Math.max(Math.abs(dy), Math.abs(x - start.x)) < 5) return;
+            if (!offset && (dy <= 0 || Math.abs(x - start.x) > dy)) {
+                start = null;
+                return;
+            }
+            if (event.cancelable) event.preventDefault();
+            offset = Math.max(0, dy);
+            sheet.style.transition = 'none';
+            sheet.style.transform = `translate3d(0,${offset}px,0)`;
+        };
+        const end = (cancelled: boolean) => {
+            if (!start) return;
+            const velocity = offset / Math.max(1, performance.now() - start.time);
+            start = null;
+            closing = !cancelled && (offset > Math.min(110, sheet.clientHeight * 0.25) || (offset > 28 && velocity > 0.55));
+            sheet.style.transition = 'transform 200ms cubic-bezier(0.22,1,0.36,1)';
+            sheet.style.transform = closing ? 'translate3d(0,100%,0)' : '';
+            if (closing) timer = window.setTimeout(() => closeRef.current(), 200);
+        };
+        const touchStart = (event: TouchEvent) => {
+            if (event.touches.length !== 1) return end(true);
+            if (list.contains(event.target as Node) && list.scrollTop > 0) return;
+            begin(event.touches[0].clientX, event.touches[0].clientY);
+        };
+        const touchMove = (event: TouchEvent) => {
+            if (event.touches.length === 1 && event.cancelable) move(event.touches[0].clientX, event.touches[0].clientY, event);
+        };
+        const finish = () => end(false);
+        const cancel = () => end(true);
+        const pointerStart = (event: PointerEvent) => {
+            if (event.pointerType === 'touch' || list.contains(event.target as Node)) return;
+            begin(event.clientX, event.clientY);
+            if (start) sheet.setPointerCapture(event.pointerId);
+        };
+        const pointerMove = (event: PointerEvent) => {
+            if (event.pointerType !== 'touch') move(event.clientX, event.clientY, event);
+        };
+        const pointerEnd = (event: PointerEvent) => {
+            if (event.pointerType !== 'touch') end(event.type === 'pointercancel');
+        };
+        const listeners = new AbortController();
+        const signal = listeners.signal;
+        sheet.addEventListener('touchstart', touchStart, { signal, passive: true });
+        sheet.addEventListener('touchmove', touchMove, { signal, passive: false });
+        sheet.addEventListener('touchend', finish, { signal });
+        sheet.addEventListener('touchcancel', cancel, { signal });
+        sheet.addEventListener('pointerdown', pointerStart, { signal });
+        sheet.addEventListener('pointermove', pointerMove, { signal });
+        sheet.addEventListener('pointerup', pointerEnd, { signal });
+        sheet.addEventListener('pointercancel', pointerEnd, { signal });
+        return () => {
+            listeners.abort();
+            window.clearTimeout(timer);
+            sheet.style.transform = '';
+            sheet.style.transition = '';
+        };
+    }, [isOpen, anime?.id]);
 
     const isUpcomingOrUnreleased = useMemo(() => {
         if (!anime) return true;
@@ -341,23 +386,12 @@ export default function ExploreEpisodesDrawer({ anime, isOpen, onClose }: Explor
 
             <aside
                 aria-label="Episodes Panel"
-                style={{
-                    transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
-                    transition: isDragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-                }}
-                className="fixed inset-x-0 bottom-0 z-[2147483620] h-[74vh] max-h-[86vh] rounded-t-[28px] border-t border-white/10 md:rounded-none md:border-t-0 md:border-l md:border-white/10 md:static md:inset-auto md:w-[420px] lg:w-[440px] md:h-full md:max-h-none md:shrink-0 md:z-auto bg-[#121318] flex flex-col shadow-none animate-in slide-in-from-bottom md:slide-in-from-right duration-250 select-none overflow-hidden"
+                ref={sheetRef}
+                className="fixed inset-x-0 bottom-0 z-[2147483620] explore-episode-sheet rounded-t-[28px] border-t border-white/10 md:rounded-none md:border-t-0 md:border-l md:border-white/10 md:static md:inset-auto md:w-[420px] lg:w-[440px] md:h-full md:max-h-none md:shrink-0 md:z-auto bg-[#121318] flex flex-col shadow-none animate-in slide-in-from-bottom md:slide-in-from-right duration-250 select-none overflow-hidden"
             >
                 {/* Draggable Handle + Header */}
                 <div
                     className="touch-none shrink-0 bg-[#121318] border-b border-white/[0.08]"
-                    onPointerDown={(e) => {
-                        if (window.innerWidth >= 768) return;
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        handleDragStart(e.clientY);
-                    }}
-                    onPointerMove={(e) => handleDragMove(e.clientY)}
-                    onPointerUp={handleDragEnd}
-                    onPointerCancel={handleDragEnd}
                 >
                     {/* Drag Indicator Pill (Mobile only) */}
                     <div className="w-10 h-1 rounded-full bg-white/25 mx-auto mt-2.5 mb-1 md:hidden" />
@@ -380,8 +414,9 @@ export default function ExploreEpisodesDrawer({ anime, isOpen, onClose }: Explor
 
                 {/* Episode List with details page card styling and scroll */}
                 <div
+                    ref={listRef}
                     onScroll={handleScroll}
-                    className="flex-1 overflow-y-auto p-3.5 space-y-2.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] md:pb-3.5 scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent"
+                    className="flex-1 min-h-0 overscroll-y-contain overflow-y-auto p-3.5 space-y-2.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] md:pb-3.5 scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent"
                 >
                 {loading && episodesMeta === null ? (
                     <div className="flex flex-col items-center justify-center h-48 text-neutral-400 gap-2">

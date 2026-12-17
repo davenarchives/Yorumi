@@ -1,3 +1,5 @@
+import { runDownloadWorkers } from '../services/downloadWorkers';
+import { addDownloadedSeries } from '../utils/downloadLibrary';
 import { useState, useEffect, useCallback } from 'react';
 import {
     mangaDownloadService,
@@ -12,6 +14,7 @@ import {
     updateDownloadNotification,
 } from '../platform/downloadNotification';
 
+const controllers = new Map<string, AbortController>();
 const activeMangaDownloadsMap = new Map<string, ActiveMangaDownloadProgress>();
 const listeners = new Set<() => void>();
 
@@ -82,15 +85,20 @@ export function useMangaDownloads() {
             mangaTitle: string;
             mangaImage: string;
             chapter: MangaChapter;
+            libraryId?: string | number;
             silentNotification?: boolean;
         }) => {
             const key = mangaDownloadService.getChapterKey(params.mangaId, params.chapter.id);
 
+            if (controllers.has(key)) return;
+            const controller = new AbortController();
+            controllers.set(key, controller);
             const initialProg: ActiveMangaDownloadProgress = {
                 mangaId: String(params.mangaId),
                 mangaTitle: params.mangaTitle,
                 chapterId: String(params.chapter.id),
                 chapterTitle: params.chapter.title,
+                cover: params.mangaImage,
                 progress: 0,
                 status: 'downloading',
                 downloadedPages: 0,
@@ -111,25 +119,33 @@ export function useMangaDownloads() {
             }
 
             try {
-                const downloaded = await mangaDownloadService.downloadChapter(params, (progress) => {
-                    activeMangaDownloadsMap.set(key, { ...progress, mangaTitle: params.mangaTitle });
+                const downloaded = await mangaDownloadService.downloadChapter({ ...params, signal: controller.signal }, (progress) => {
+                    if (controller.signal.aborted) return;
+                    activeMangaDownloadsMap.set(key, { ...progress, cover: params.mangaImage, mangaTitle: params.mangaTitle });
                     notifyListeners();
                     if (!params.silentNotification && progress.status === 'downloading') {
                         void updateDownloadNotification({ ...notificationBase, progress: Math.max(1, progress.progress) });
                     }
                 });
 
+                addDownloadedSeries('manga', params.libraryId || params.mangaId, params.mangaTitle, params.mangaImage);
                 if (!params.silentNotification) {
                     void completeDownloadNotification({ ...notificationBase, progress: 100 });
                 }
 
+                const finished = activeMangaDownloadsMap.get(key);
                 setTimeout(() => {
+                    if (activeMangaDownloadsMap.get(key) !== finished) return;
                     activeMangaDownloadsMap.delete(key);
                     notifyListeners();
                 }, 1500);
 
                 return downloaded;
             } catch (error) {
+                if (controller.signal.aborted) return;
+                const failed = { ...initialProg, status: 'error' as const, error: error instanceof Error ? error.message : 'Download failed' };
+                activeMangaDownloadsMap.set(key, failed);
+                notifyListeners();
                 console.error(`Manga chapter download failed for ${params.chapter.title}:`, error);
                 if (!params.silentNotification) {
                     void failDownloadNotification({
@@ -139,10 +155,13 @@ export function useMangaDownloads() {
                     });
                 }
                 setTimeout(() => {
+                    if (activeMangaDownloadsMap.get(key) !== failed) return;
                     activeMangaDownloadsMap.delete(key);
                     notifyListeners();
-                }, 3000);
+                }, 15_000);
                 throw error;
+            } finally {
+                controllers.delete(key);
             }
         },
         []
@@ -150,7 +169,7 @@ export function useMangaDownloads() {
 
     const downloadAll = useCallback(
         async (
-            manga: { id: string | number; title: string; image?: string },
+            manga: { id: string | number; libraryId?: string | number; title: string; image?: string },
             chapters: MangaChapter[]
         ) => {
             const unDownloadedChapters = chapters.filter(
@@ -167,8 +186,9 @@ export function useMangaDownloads() {
                     mangaTitle: manga.title,
                     chapterId: String(ch.id),
                     chapterTitle: ch.title,
-                    progress: 2,
-                    status: 'downloading',
+                    progress: 0,
+                    status: 'queued',
+                    cover: manga.image,
                     downloadedPages: 0,
                     totalPages: 0,
                 });
@@ -191,30 +211,28 @@ export function useMangaDownloads() {
 
             // Keep scraper/image traffic bounded so large series do not
             // overwhelm the source or the native loopback proxy.
-            const concurrency = 2;
-            for (let i = 0; i < unDownloadedChapters.length; i += concurrency) {
-                const batch = unDownloadedChapters.slice(i, i + concurrency);
-                await Promise.allSettled(
-                    batch.map(async (ch) => {
-                        await startDownload({
-                            mangaId: manga.id,
-                            mangaTitle: manga.title,
-                            mangaImage: manga.image || '',
-                            chapter: ch,
-                            silentNotification: true,
-                        });
-                        completed += 1;
-                        const pct = Math.min(99, Math.round((completed / total) * 100));
-                        void updateDownloadNotification({
-                            ...batchNotifBase,
-                            episodeTitle: total === 1 ? ch.title : `${ch.title} (${completed}/${total})`,
-                            progress: Math.max(1, pct),
-                        });
-                    })
-                );
-            }
+            await runDownloadWorkers(unDownloadedChapters, 2, async (ch) => {
+                const key = mangaDownloadService.getChapterKey(manga.id, ch.id);
+                if (activeMangaDownloadsMap.get(key)?.status !== 'queued') return;
+                const saved = await startDownload({
+                    mangaId: manga.id,
+                    libraryId: manga.libraryId,
+                    mangaTitle: manga.title,
+                    mangaImage: manga.image || '',
+                    chapter: ch,
+                    silentNotification: true,
+                });
+                if (!saved) return;
+                completed += 1;
+                const pct = Math.min(99, Math.round((completed / total) * 100));
+                void updateDownloadNotification({
+                    ...batchNotifBase,
+                    episodeTitle: total === 1 ? ch.title : `${ch.title} (${completed}/${total})`,
+                    progress: Math.max(1, pct),
+                });
+            }, true);
 
-            if (completed > 0) {
+            if (completed === total) {
                 void completeDownloadNotification({
                     ...batchNotifBase,
                     episodeTitle: completed === 1 ? unDownloadedChapters[0].title : `${completed} chapters`,
@@ -225,7 +243,7 @@ export function useMangaDownloads() {
                     ...batchNotifBase,
                     episodeTitle: total === 1 ? unDownloadedChapters[0].title : `${total} chapters`,
                     progress: 0,
-                    message: 'Download failed',
+                    message: `Saved ${completed} of ${total} chapters`,
                 });
             }
         },
@@ -234,6 +252,7 @@ export function useMangaDownloads() {
 
     const cancelDownload = useCallback((mangaId: string | number, chapterId: string | number) => {
         const key = mangaDownloadService.getChapterKey(mangaId, chapterId);
+        controllers.get(key)?.abort();
         activeMangaDownloadsMap.delete(key);
         notifyListeners();
     }, []);

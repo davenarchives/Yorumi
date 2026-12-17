@@ -1,9 +1,11 @@
 import type { LNChapter, LNChapterContent } from '../../types/ln';
+import { foldNovelAccents, isConfirmedNovelMatch, normalizeNovelTitle } from '../../utils/novelIdentity';
 import { getJson, getText } from '../nativeHttp';
 import { registerLocalSource } from './registry';
 import type { LocalSourceAdapter, SourceSearchResult } from './types';
 
-const ANF_BASE_URL = 'https://allnovelfull.com';
+// AllNovelFull permanently redirects here. Keep anf: IDs for saved chapters.
+const ANF_BASE_URL = 'https://novgo.net';
 const NF_BASE_URL = 'https://novelfire.net';
 
 export type NovelBinResult = SourceSearchResult & {
@@ -26,6 +28,14 @@ export type NovelBinDetails = {
 const chapterListCache = new Map<string, { chapters: LNChapter[]; timestamp: number }>();
 const detailsCache = new Map<string, { data: NovelBinDetails; timestamp: number }>();
 const CACHE_TTL = 20 * 60 * 1000;
+
+// Reuse the verified first page once when the title probe hands off to details.
+const probedPages = new Map<string, { html: string; expires: number }>();
+const takeProbedPage = (id: string) => {
+    const page = probedPages.get(id);
+    probedPages.delete(id);
+    return page && page.expires > Date.now() ? page.html : undefined;
+};
 
 const parseHtml = (html: string) => new DOMParser().parseFromString(html, 'text/html');
 const text = (element: Element | null) => element?.textContent?.trim().replace(/\s+/g, ' ') || '';
@@ -121,7 +131,7 @@ const isExplicitWebNovelHtml = (html: string): boolean => {
 };
 
 const buildCandidateSlugs = (titles: string[], preferLightNovel = false): string[] => {
-    const toSlug = (s: string) => s
+    const toSlug = (s: string) => foldNovelAccents(s)
         .toLowerCase()
         .replace(/['\u2019\u2018`]/g, '')
         .replace(/\s*[\(\[].*?[\)\]]\s*/g, ' ')
@@ -187,7 +197,7 @@ const getAnfDetails = async (rawInput: string): Promise<NovelBinDetails> => {
     }
 
     const url = `${ANF_BASE_URL}/${slug}.html`;
-    const html = await getText(url, { Referer: ANF_BASE_URL });
+    const html = takeProbedPage(cacheKey) ?? await getText(url, { Referer: ANF_BASE_URL });
     const document = parseHtml(html);
     const title = text(document.querySelector('h1, .books .title, .title')) || slug.replace(/-/g, ' ');
     const coverImg = document.querySelector<HTMLImageElement>('.book img, .pic img, .info-holder img');
@@ -301,7 +311,7 @@ const getNfDetails = async (rawInput: string): Promise<NovelBinDetails> => {
     }
 
     const chaptersUrl = `${NF_BASE_URL}/book/${slug}/chapters`;
-    const page1Html = await getText(chaptersUrl, { Referer: `${NF_BASE_URL}/book/${slug}` });
+    const page1Html = takeProbedPage(cacheKey) ?? await getText(chaptersUrl, { Referer: `${NF_BASE_URL}/book/${slug}` });
     const page1Doc = parseHtml(page1Html);
 
     const chapters: LNChapter[] = [];
@@ -423,38 +433,75 @@ const getNfContent = async (rawInput: string): Promise<LNChapterContent> => {
 };
 
 export const novelBinSource: LocalSourceAdapter<NovelBinDetails, LNChapterContent> & {
-    probeByTitles(titles: string[], expectedEdition?: 'light-novel' | 'web-novel' | 'unknown'): Promise<string | null>;
-    getDetailsFast(input: string, chaptersOnly?: boolean): Promise<NovelBinDetails>;
+    probeByTitles(titles: string[], expectedEdition?: 'light-novel' | 'web-novel' | 'unknown', queries?: string[]): Promise<string | null>;
+    getDetailsFast(input: string, chaptersOnly?: boolean, refresh?: boolean): Promise<NovelBinDetails>;
 } = {
     id: 'novelbin',
     kind: 'novel',
     name: 'AllNovelFull / NovelFire',
 
-    async probeByTitles(titles: string[], expectedEdition: 'light-novel' | 'web-novel' | 'unknown' = 'unknown'): Promise<string | null> {
+    async probeByTitles(titles: string[], expectedEdition: 'light-novel' | 'web-novel' | 'unknown' = 'unknown', queries: string[] = []) {
         const preferLightNovel = expectedEdition === 'light-novel';
-        const candidates = buildCandidateSlugs(titles, preferLightNovel);
-        const probeLimit = preferLightNovel ? 6 : 4;
-        for (const slug of candidates.slice(0, probeLimit)) {
-            const [anfHit, nfHit] = await Promise.all([
-                getText(`${ANF_BASE_URL}/${slug}.html`, { Referer: ANF_BASE_URL })
-                    .then((html) => {
-                        if (!/data-novel-id="\d+"/i.test(html)) return null;
-                        if (preferLightNovel && isExplicitWebNovelHtml(html)) return null;
-                        return `anf:${slug}`;
-                    })
-                    .catch(() => null),
-                getText(`${NF_BASE_URL}/book/${slug}/chapters`, { Referer: NF_BASE_URL })
-                    .then((html) => {
-                        if (!html.includes(`/book/${slug}/chapter-`)) return null;
-                        if (preferLightNovel && isExplicitWebNovelHtml(html)) return null;
-                        return `nf:${slug}`;
-                    })
-                    .catch(() => null),
-            ]);
-            if (anfHit) return anfHit;
-            if (nfHit) return nfHit;
-        }
-        return null;
+        const slugs = buildCandidateSlugs(titles, preferLightNovel).slice(0, preferLightNovel ? 6 : 4);
+        // Each provider advances independently. A blocked host cannot stall the other.
+        let stopped = false;
+        const probe = async (provider: 'anf' | 'nf') => {
+            const anf = provider === 'anf';
+            const base = anf ? ANF_BASE_URL : NF_BASE_URL;
+            const read = async (url: string) => {
+                try {
+                    return await getText(url, { Referer: base }, { probe: true });
+                } catch (error) {
+                    if (/HTTP (403|429)/.test(String(error)) || (error instanceof DOMException && error.name === 'AbortError')) throw error;
+                    return '';
+                }
+            };
+            for (let i = 0; i < Math.max(slugs.length, queries.length); i++) {
+                if (stopped) return null;
+                const slug = slugs[i];
+                if (slug) {
+                    const url = anf ? `${base}/${slug}.html` : `${base}/book/${slug}/chapters`;
+                    const html = await read(url);
+                    if (stopped) return null;
+                    const valid = anf ? /data-novel-id=["']\d+["']/i.test(html) : html.includes(`/book/${slug}/chapter-`);
+                    if (valid && !(preferLightNovel && isExplicitWebNovelHtml(html))) {
+                        const id = `${provider}:${slug}`;
+                        if (probedPages.size >= 3) probedPages.clear();
+                        if (html.length < 1_000_000) probedPages.set(id, { html, expires: Date.now() + 15_000 });
+                        return id;
+                    }
+                }
+                // Try a title search before walking more speculative suffixes.
+                if (queries[i]) {
+                    const html = await read(`${base}/search?keyword=${encodeURIComponent(queries[i])}`);
+                    if (stopped) return null;
+                    if (!html) continue;
+                    const results = (anf ? parseAnfSearch(html) : parseNfSearch(html))
+                        .filter(item => isConfirmedNovelMatch(titles, item.title, expectedEdition));
+                    const exact = results.find(item => titles.some(title => normalizeNovelTitle(title) === normalizeNovelTitle(item.title)));
+                    if (exact) return exact.id;
+                    if (results.length) return results.sort((a, b) => scoreTitle(queries[i], b.title) - scoreTitle(queries[i], a.title))[0].id;
+                }
+            }
+            return null;
+        };
+        return new Promise<string | null>(resolve => {
+            let remaining = 2;
+            const finish = (id: string | null) => {
+                remaining -= 1;
+                if (stopped || (!id && remaining > 0)) return;
+                stopped = true;
+                clearTimeout(timer);
+                resolve(id);
+            };
+            const timer = setTimeout(() => {
+                stopped = true;
+                resolve(null);
+            }, 15_000);
+            for (const provider of ['anf', 'nf'] as const) {
+                probe(provider).then(finish, () => finish(null));
+            }
+        });
     },
 
     async search(query) {
@@ -480,7 +527,12 @@ export const novelBinSource: LocalSourceAdapter<NovelBinDetails, LNChapterConten
         );
     },
 
-    async getDetailsFast(input) {
+    async getDetailsFast(input, _chaptersOnly, refresh) {
+        if (refresh) {
+            detailsCache.delete(input);
+            chapterListCache.delete(input);
+            probedPages.delete(input);
+        }
         return this.getDetails(input);
     },
 

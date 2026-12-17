@@ -43,10 +43,10 @@ export default function MangaSpotlight({ onMangaClick, onBackdropChange }: Manga
 
     const activeId = String(mangas[selectedIndex]?.id || mangas[selectedIndex]?.mal_id || mangas[selectedIndex]?.scraper_id || '');
     useEffect(() => {
-        if (!activeId || detailsById[activeId]) return;
+        if (!/^\d+$/.test(activeId) || detailsById[activeId]) return;
         let cancelled = false;
-        void mangaService.getUnifiedMangaDetails(activeId).then((details) => {
-            if (!cancelled && details) setDetailsById((current) => ({ ...current, [activeId]: details as Manga }));
+        void mangaService.getMangaDetails(activeId).then((details) => {
+            if (!cancelled && details?.data) setDetailsById((current) => ({ ...current, [activeId]: details.data }));
         }).catch(() => undefined);
         return () => { cancelled = true; };
     }, [activeId, detailsById]);
@@ -55,7 +55,7 @@ export default function MangaSpotlight({ onMangaClick, onBackdropChange }: Manga
         if (!mangas.length) return;
         let cancelled = false;
 
-        const slice = mangas.slice(0, 8);
+        const slice = mangas.slice(selectedIndex, selectedIndex + 1);
         void (async () => {
             for (const manga of slice) {
                 if (cancelled) break;
@@ -84,7 +84,7 @@ export default function MangaSpotlight({ onMangaClick, onBackdropChange }: Manga
         return () => {
             cancelled = true;
         };
-    }, [mangas]);
+    }, [mangas, selectedIndex]);
 
     const display = useMemo(() => mangas.map((manga) => {
         const idKey = String(manga.id || manga.mal_id || manga.scraper_id || '');

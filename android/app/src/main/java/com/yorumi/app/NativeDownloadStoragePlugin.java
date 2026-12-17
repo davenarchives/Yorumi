@@ -1,6 +1,12 @@
 package com.yorumi.app;
 
 import android.content.Intent;
+import android.util.AtomicFile;
+import java.security.MessageDigest;
+import java.util.HashSet;
+import java.util.Set;
+import org.json.JSONObject;
+import org.json.JSONArray;
 import android.os.Build;
 import android.os.Environment;
 import android.net.Uri;
@@ -86,7 +92,7 @@ public class NativeDownloadStoragePlugin extends Plugin {
                 temp = new File(target.getAbsolutePath() + ".tmp");
                 transportTemp = hls ? new File(target.getAbsolutePath() + ".hls.tmp.ts") : temp;
                 File parent = target.getParentFile();
-                if (parent == null || (!parent.exists() && !parent.mkdirs())) {
+                if (parent == null || (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory())) {
                     throw new IOException("Unable to create download directory");
                 }
                 if (temp.exists() && !temp.delete()) throw new IOException("Unable to reset partial download");
@@ -115,6 +121,7 @@ public class NativeDownloadStoragePlugin extends Plugin {
                         finalTarget = new File(targetPath.replaceAll("(?i)\\.mp4$", ".ts"));
                     }
                 }
+                checkCancelled(operationId);
                 if (!sourceToMove.exists() || sourceToMove.length() <= 0) throw new IOException("Final video file is empty");
                 if (finalTarget.exists() && !finalTarget.delete()) throw new IOException("Unable to replace existing download");
                 if (!sourceToMove.renameTo(finalTarget)) {
@@ -163,7 +170,7 @@ public class NativeDownloadStoragePlugin extends Plugin {
             try {
                 File target = resolveTarget(relativePath);
                 File parent = target.getParentFile();
-                if (parent == null || (!parent.exists() && !parent.mkdirs())) throw new IOException("Unable to create directory");
+                if (parent == null || (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory())) throw new IOException("Unable to create directory");
                 Files.write(target.toPath(), content.getBytes(StandardCharsets.UTF_8));
                 JSObject result = new JSObject();
                 result.put("filePath", target.getAbsolutePath());
@@ -202,7 +209,7 @@ public class NativeDownloadStoragePlugin extends Plugin {
     @PluginMethod
     public void cancel(PluginCall call) {
         String operationId = call.getString("operationId", "");
-        if (!operationId.isEmpty()) {
+        if (pausedOperations.containsKey(operationId)) {
             cancelledOperations.put(operationId, true);
             pausedOperations.put(operationId, false);
         }
@@ -585,19 +592,25 @@ public class NativeDownloadStoragePlugin extends Plugin {
     private DownloadStats copy(String operationId, BufferedInputStream input, BufferedOutputStream output, long total, int start, int span) throws Exception {
         byte[] buffer = new byte[BUFFER_SIZE];
         long written = 0;
+        int lastProgress = -1;
         int read;
         while ((read = input.read(buffer)) != -1) {
             waitIfPaused(operationId);
             output.write(buffer, 0, read);
             written += read;
             int progress = total > 0 ? start + (int) Math.min(span - 1, (written * span) / total) : start;
-            emitProgress(operationId, progress, written, total > 0 ? total : written);
+            // Manga reports completed pages in JS. Video needs at most one event per percent.
+            if (progress != lastProgress && !operationId.startsWith("manga:")) {
+                emitProgress(operationId, progress, written, total > 0 ? total : written);
+                lastProgress = progress;
+            }
         }
         return new DownloadStats(written, 0);
     }
 
-    private void waitIfPaused(String operationId) throws InterruptedException {
+    private void waitIfPaused(String operationId) throws InterruptedException, IOException {
         while (Boolean.TRUE.equals(pausedOperations.get(operationId))) Thread.sleep(150);
+        checkCancelled(operationId);
     }
 
     private void emitProgress(String operationId, int progress, long received, long total) {
@@ -661,6 +674,100 @@ public class NativeDownloadStoragePlugin extends Plugin {
             }
         } catch (Exception ignored) {}
         return new RequestTarget(url, fallbackReferer);
+    }
+
+    // Keep one atomic metadata file per completed download, independent of WebView storage.
+    private final ExecutorService catalogWorker = Executors.newSingleThreadExecutor();
+
+    private String catalogToken(String id) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(id.getBytes(StandardCharsets.UTF_8));
+        StringBuilder token = new StringBuilder();
+        for (byte b : digest) token.append(Integer.toHexString((b & 255) + 256).substring(1));
+        return token.toString();
+    }
+
+    private boolean validMedia(String path, String category) throws IOException {
+        File root = new File(getDownloadRoot(), category).getCanonicalFile();
+        File file = new File(path).getCanonicalFile();
+        return file.getPath().startsWith(root.getPath() + File.separator) && file.isFile() && file.length() > 0;
+    }
+
+    private boolean completeRecord(JSONObject record, boolean anime) throws Exception {
+        if (anime) {
+            String path = record.optString("filePath");
+            return validMedia(path, "Anime") && new File(path).length() == record.optLong("fileSize", new File(path).length());
+        }
+        JSONArray pages = record.optJSONArray("pages");
+        if (pages == null || pages.length() == 0 || pages.length() != record.optInt("totalPages")) return false;
+        for (int i = 0; i < pages.length(); i++) {
+            if (!validMedia(pages.getJSONObject(i).optString("filePath"), "Manga")) return false;
+        }
+        return true;
+    }
+
+    @PluginMethod
+    public void catalog(PluginCall call) {
+        catalogWorker.execute(() -> {
+            try {
+                String store = call.getString("store", "");
+                if (!store.equals("episodes") && !store.equals("chapters")) throw new IOException("Invalid store");
+                File dir = new File(getContext().getNoBackupFilesDir(), "download-index/" + store);
+                if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException("Cannot open download index");
+                String action = call.getString("action", "");
+                JSObject result = new JSObject();
+                if ("compare".equals(action)) {
+                    Set<String> missing = new HashSet<>();
+                    String[] files = dir.list();
+                    if (files == null) throw new IOException("Cannot list download index");
+                    for (String file : files) if (file.matches("[0-9a-f]{64}")) missing.add(file);
+                    JSArray ids = call.getArray("ids");
+                    JSArray unsaved = new JSArray();
+                    for (int i = 0; i < ids.length(); i++) {
+                        String id = ids.getString(i);
+                        if (!missing.remove(catalogToken(id))) unsaved.put(id);
+                    }
+                    result.put("restore", new JSONArray(missing));
+                    result.put("backup", unsaved);
+                } else if ("read".equals(action)) {
+                    String token = call.getString("token", "");
+                    if (!token.matches("[0-9a-f]{64}")) throw new IOException("Invalid download token");
+                    AtomicFile file = new AtomicFile(new File(dir, token));
+                    JSONObject record = new JSONObject(new String(file.readFully(), StandardCharsets.UTF_8));
+                    if (token.equals(catalogToken(record.getString("id"))) && completeRecord(record, store.equals("episodes"))) {
+                        result.put("record", record);
+                    }
+                } else {
+                    String id = call.getString("id", "");
+                    if (id.isEmpty()) throw new IOException("Missing download ID");
+                    AtomicFile file = new AtomicFile(new File(dir, catalogToken(id)));
+                    if ("delete".equals(action)) {
+                        file.delete();
+                    } else if ("save".equals(action)) {
+                        JSObject record = call.getObject("record");
+                        if (!id.equals(record.getString("id")) || !completeRecord(record, store.equals("episodes"))) {
+                            throw new IOException("Incomplete download");
+                        }
+                        FileOutputStream output = file.startWrite();
+                        try {
+                            output.write(record.toString().getBytes(StandardCharsets.UTF_8));
+                            file.finishWrite(output);
+                        } catch (Exception error) {
+                            file.failWrite(output);
+                            throw error;
+                        }
+                    } else throw new IOException("Unknown catalog operation");
+                }
+                call.resolve(result);
+            } catch (Exception error) {
+                call.reject("Download index failed", error);
+            }
+        });
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        catalogWorker.shutdown();
+        super.handleOnDestroy();
     }
 
     private File getDownloadRoot() {

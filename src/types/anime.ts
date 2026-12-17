@@ -23,6 +23,7 @@ export interface Anime {
     status: string;
     type: string;
     episodes: number | null;
+    resumeEpisodeNumber?: number; // Provisional display only, never a provider count
     year?: number;
     synopsis?: string;
     genres?: { mal_id: number; name: string; }[];

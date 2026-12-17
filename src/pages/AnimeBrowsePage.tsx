@@ -1,3 +1,4 @@
+import CatalogBackButton from '../components/ui/CatalogBackButton';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Shuffle, SlidersHorizontal, X } from 'lucide-react';
@@ -541,6 +542,7 @@ export default function AnimeBrowsePage() {
 
     return (
         <div className="min-h-screen pb-20 relative bg-[#08090d] text-white overflow-x-clip">
+            <CatalogBackButton />
             {/* Crisp Hero Backdrop from the first anime (portrait poster on mobile, TMDB backdrop on desktop) */}
             {(mobileBackdrop || backdrop) && (
                 <div

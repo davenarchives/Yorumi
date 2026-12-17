@@ -17,10 +17,13 @@ source_paths:
 
 Additional local keys cover title language, local user, profile visuals, activity history, and seen state.
 
+Android mirrors native episode and manga chapter metadata outside WebView storage. See [[features/Downloads and Offline]] for recovery and deletion rules.
+
 ## Important Cache Families
 
-- Anime home cache: versioned `yorumi_home_cache_*`.
-- Episode/session cache: versioned `yorumi_ep_cache_*`.
+- Anime home cache uses `yorumi_home_cache_*`. The seasonal row and fast bundle include the broadcast season and year in their keys.
+- Local anime home v44 excludes the separate latest-release request from completeness checks. Mobile Explore retains a ten-minute in-memory session. Offline image reads and writes share pending work by URL. Section height hints and tab scroll offsets are transient.
+- Episode/session cache uses `yorumi_ep_cache_v9`. Native session IDs include the provider-qualified anime key and active mapping when available. Provisional resume numbers stay out of the episode cache.
 - Season-chain, AniZip metadata, and TMDB caches are independently versioned.
 - Backend mapping downloads use a time-bounded cache with stale fallback.
 - Stream/session cache is proactively cleared on app boot.

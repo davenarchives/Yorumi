@@ -1,3 +1,4 @@
+import { networkRequest } from './connectivity';
 import { CapacitorHttp } from '@capacitor/core';
 import { isNativeMobile, isTauri } from './runtime';
 import { createLocalMediaProxyUrl } from './localMediaProxy';
@@ -22,7 +23,7 @@ const isNovelBinUrl = (url: string) => {
 
 const isNovelBinAjaxUrl = (url: string) => url.includes('/ajax/');
 
-// Desktop (Tauri) requests go through a Rust command: no CORS, full header control.
+// Desktop and mobile Tauri requests go through a Rust command: no CORS, full header control.
 const tauriFetchText = async (url: string, headers: Record<string, string>): Promise<string> => {
     const { invoke } = await import('@tauri-apps/api/core');
     const isNovelBin = isNovelBinUrl(url);
@@ -34,7 +35,8 @@ const tauriFetchText = async (url: string, headers: Record<string, string>): Pro
             await waitForNovelBinRequestSlot(900);
         }
         try {
-            return await invoke<string>('http_fetch_text', { url, headers });
+            const request = () => invoke<string>('http_fetch_text', { url, headers });
+            return await (isNativeMobile() ? networkRequest(request, 12_000) : request());
         } catch (error) {
             const msg = String(error || '');
             if (attempt < maxAttempts - 1 && msg.includes('429')) {
@@ -49,11 +51,12 @@ const tauriFetchText = async (url: string, headers: Record<string, string>): Pro
 
 const tauriFetchPost = async (url: string, data: unknown, headers: Record<string, string>): Promise<string> => {
     const { invoke } = await import('@tauri-apps/api/core');
-    return invoke<string>('http_fetch_post', {
+    const request = () => invoke<string>('http_fetch_post', {
         url,
         body: typeof data === 'string' ? data : JSON.stringify(data),
         headers,
     });
+    return isNativeMobile() ? networkRequest(request, 10_000) : request();
 };
 
 const waitForNovelBinRequestSlot = async (minIntervalMs = 1_100) => {
@@ -84,14 +87,15 @@ const nativeGetWithRetry = async (
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         if (isNovelBin && !isAjax) await waitForNovelBinRequestSlot(1_100);
         try {
-            response = await CapacitorHttp.get({
+            response = await networkRequest(() => CapacitorHttp.get({
                 url,
                 headers: { ...DEFAULT_HEADERS, ...headers },
-                connectTimeout: isNovelBin ? 8_000 : 15_000,
-                readTimeout: isNovelBin ? 12_000 : 20_000,
+                connectTimeout: 6000,
+                readTimeout: 10000,
                 responseType,
-            });
+            }), 12000);
         } catch (error) {
+            if (error instanceof DOMException) throw error;
             lastError = error;
             if (attempt === maxAttempts - 1) throw error;
             continue;
@@ -106,8 +110,8 @@ const nativeGetWithRetry = async (
     return response;
 };
 
-export const getText = async (url: string, headers: Record<string, string> = {}) => {
-    if (isNativeMobile()) {
+export const getText = async (url: string, headers: Record<string, string> = {}, options: { probe?: boolean } = {}) => {
+    if (isNativeMobile() && !isTauri()) {
         try {
             const response = await nativeGetWithRetry(url, headers, 'text');
 
@@ -120,18 +124,24 @@ export const getText = async (url: string, headers: Record<string, string> = {})
                 }
                 return String(response.data || '');
             }
+            // A guessed title URL frequently does not exist. Repeating that 404
+            // through the media proxy stalls the next candidate.
+            if (options.probe && response.status === 404) return '';
             if (response?.status === 429) {
                 throw new Error(`Native HTTP 429 for ${url}`);
             }
         } catch (error) {
+            if (error instanceof DOMException && error.name === 'AbortError') throw error;
             if (error instanceof Error && error.message.includes('HTTP 429')) throw error;
             console.warn(`[Native HTTP] Direct request failed for ${url}; retrying through local proxy.`, error);
         }
 
         const proxiedUrl = await createLocalMediaProxyUrl(url, headers.Referer || headers.referer || '');
-        const proxiedResponse = await fetch(proxiedUrl, { cache: 'no-store' });
-        if (!proxiedResponse.ok) throw new Error(`Native proxy HTTP ${proxiedResponse.status} for ${url}`);
-        return proxiedResponse.text();
+        return networkRequest(async signal => {
+            const response = await fetch(proxiedUrl, { cache: 'no-store', signal });
+            if (!response.ok) throw new Error(`Native proxy HTTP ${response.status} for ${url}`);
+            return response.text();
+        }, 8000);
     }
 
     if (isTauri()) {
@@ -144,7 +154,7 @@ export const getText = async (url: string, headers: Record<string, string> = {})
 };
 
 export const getJson = async <T>(url: string, headers: Record<string, string> = {}): Promise<T> => {
-    if (isNativeMobile()) {
+    if (isNativeMobile() && !isTauri()) {
         const response = await nativeGetWithRetry(url, { ...headers, Accept: 'application/json' }, 'json');
 
         if (response.status < 200 || response.status >= 300) {
@@ -173,16 +183,16 @@ export const postJson = async <T>(url: string, data: unknown, headers: Record<st
         ...headers,
     };
 
-    if (isNativeMobile()) {
+    if (isNativeMobile() && !isTauri()) {
         try {
-            const response = await CapacitorHttp.post({
+            const response = await networkRequest(() => CapacitorHttp.post({
                 url,
                 data,
                 headers: requestHeaders,
-                connectTimeout: 15_000,
-                readTimeout: 20_000,
+                connectTimeout: 5000,
+                readTimeout: 8000,
                 responseType: 'json',
-            });
+            }), 10000);
 
             if (response.status < 200 || response.status >= 300) {
                 throw new Error(`Native HTTP ${response.status} for ${url}`);
@@ -190,6 +200,7 @@ export const postJson = async <T>(url: string, data: unknown, headers: Record<st
             return (typeof response.data === 'string' ? JSON.parse(response.data) : response.data) as T;
         } catch (error) {
             const msg = String(error || '');
+            if (error instanceof DOMException && error.name === 'AbortError') throw error;
             if (msg.includes('HTTP 429')) throw error;
             console.warn(`[Native HTTP] Capacitor POST failed for ${url}; falling back to fetch.`, error);
         }
@@ -200,15 +211,20 @@ export const postJson = async <T>(url: string, data: unknown, headers: Record<st
             const rawText = await tauriFetchPost(url, data, requestHeaders);
             return JSON.parse(rawText) as T;
         } catch (error) {
+            if (error instanceof DOMException && error.name === 'AbortError') throw error;
             console.warn(`[Native HTTP] Tauri POST failed for ${url}; falling back to fetch.`, error);
         }
     }
 
-    const response = await fetch(url, {
-        method: 'POST',
-        headers: requestHeaders,
-        body: JSON.stringify(data),
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
-    return response.json() as Promise<T>;
+    const post = async (signal?: AbortSignal) => {
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: requestHeaders,
+            body: JSON.stringify(data),
+            signal,
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+        return response.json() as Promise<T>;
+    };
+    return isNativeMobile() ? networkRequest(post, 6000) : post();
 };

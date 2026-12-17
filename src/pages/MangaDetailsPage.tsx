@@ -136,7 +136,7 @@ const ChapterList = ({
                         const isRead = readChapters.has(ch.id);
                         const isDownloaded = isChapterDownloaded(mangaId, ch.id);
                         const progress = getDownloadProgress(mangaId, ch.id);
-                        const isDownloading = progress?.status === 'downloading';
+                        const isDownloading = progress?.status === 'queued' || progress?.status === 'downloading';
                         
                         const titleMatch = ch.title.match(/^(Arc\s+\d+[\s–—,-]*(?:Chapter\s*)?[\d.]+|Vol(?:ume)?\s*[\d.]+\s*(?:Chapter\s*)?[\d.]+|Chapter\s+[\d.]+|Ch\.\s*[\d.]+)(?:\s*[:–—,-]\s*["'«]?(.*?)["'»]?)?$/i);
                         const mainStr = titleMatch ? titleMatch[1].trim() : ch.title.split(/[:–—]/)[0].trim();
@@ -173,7 +173,7 @@ const ChapterList = ({
                                         state={isDownloading ? 'downloading' : isDownloaded ? 'downloaded' : 'available'}
                                         progress={progress?.progress || 0}
                                         disabled={isDownloading}
-                                        onDownload={() => startDownload({ mangaId, mangaTitle, mangaImage, chapter: ch })}
+                                        onDownload={() => startDownload({ mangaId, libraryId: manga?.scraper_id, mangaTitle, mangaImage, chapter: ch })}
                                         onCancel={() => cancelDownload(mangaId, ch.id)}
                                         onDelete={() => deleteDownload(mangaId, ch.id)}
                                         buttonClassName="flex h-8 w-8 items-center justify-center rounded-full text-zinc-300 hover:bg-white/10 active:bg-white/15 cursor-pointer touch-manipulation"
@@ -196,7 +196,7 @@ const ChapterList = ({
                         const isRead = readChapters.has(ch.id);
                         const isDownloaded = isChapterDownloaded(mangaId, ch.id);
                         const progress = getDownloadProgress(mangaId, ch.id);
-                        const isDownloading = progress?.status === 'downloading';
+                        const isDownloading = progress?.status === 'queued' || progress?.status === 'downloading';
                         
                         const titleMatch = ch.title.match(/^(Arc\s+\d+[\s–—,-]*(?:Chapter\s*)?[\d.]+|Vol(?:ume)?\s*[\d.]+\s*(?:Chapter\s*)?[\d.]+|Chapter\s+[\d.]+|Ch\.\s*[\d.]+)(?:\s*[:–—,-]\s*["'«]?(.*?)["'»]?)?$/i);
                         const mainStr = titleMatch ? titleMatch[1].trim() : ch.title.split(/[:–—]/)[0].trim();
@@ -233,7 +233,7 @@ const ChapterList = ({
                                         state={isDownloading ? 'downloading' : isDownloaded ? 'downloaded' : 'available'}
                                         progress={progress?.progress || 0}
                                         disabled={isDownloading}
-                                        onDownload={() => startDownload({ mangaId, mangaTitle, mangaImage, chapter: ch })}
+                                        onDownload={() => startDownload({ mangaId, libraryId: manga?.scraper_id, mangaTitle, mangaImage, chapter: ch })}
                                         onCancel={() => cancelDownload(mangaId, ch.id)}
                                         onDelete={() => deleteDownload(mangaId, ch.id)}
                                         buttonClassName={`grid h-10 w-10 place-items-center rounded-full transition-colors cursor-pointer touch-manipulation ${
@@ -441,6 +441,7 @@ export default function MangaDetailsPage() {
         downloadAllManga(
             {
                 id: mangaId,
+                libraryId: displayManga?.scraper_id,
                 title: displayManga?.title || 'Manga',
                 image: displayManga?.images?.jpg?.large_image_url || displayManga?.images?.jpg?.image_url || '',
             },

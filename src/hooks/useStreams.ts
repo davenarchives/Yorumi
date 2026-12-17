@@ -1,3 +1,4 @@
+import { getCurrentOnlineStatus, useOnlineStatus } from './useOnlineStatus';
 import { useState, useRef, useCallback, useMemo, useEffect } from 'react';
 
 import type { Episode } from '../types/anime';
@@ -74,6 +75,8 @@ export const normalizeServerKey = (key: string): StreamServerKey => {
 
 
 export function useStreams(scraperSession: string | null, animeTitle?: string, animeMetadata?: StreamLookupMetadata) {
+    const online = useOnlineStatus();
+    const previousOnline = useRef(online);
     const [currentEpisode, setCurrentEpisode] = useState<Episode | null>(null);
     const [allStreams, setAllStreams] = useState<StreamLink[]>([]);
     const [selectedStreamIndex, setSelectedStreamIndex] = useState<number>(0);
@@ -168,12 +171,12 @@ export function useStreams(scraperSession: string | null, animeTitle?: string, a
                 try {
                     let offline = await downloadService.getDownload(targetId, epNum, animeTitle, animeMetadata?.anilistId, altEpNums);
                     if (!offline) {
-                        const allDownloads = await downloadService.getDownloads();
+                        const allDownloads = await downloadService.listDownloads();
                         const epNums = altEpNums.map(n => Number(n)).filter(n => Number.isFinite(n) && n > 0);
                         const anilistStr = animeMetadata?.anilistId ? String(animeMetadata.anilistId).trim().toLowerCase() : '';
                         const targetStr = targetId.trim().toLowerCase();
 
-                        offline = allDownloads.find((d) => {
+                        const fallback = allDownloads.find((d) => {
                             const dEp = Number(d.episodeNumber);
                             if (!epNums.includes(dEp)) return false;
                             const dAnimeId = String(d.animeId || '').trim().toLowerCase();
@@ -185,7 +188,8 @@ export function useStreams(scraperSession: string | null, animeTitle?: string, a
                             if (animeTitle && isDownloadTitleMatch(d.animeTitle, animeTitle)) return true;
                             if (targetStr && isDownloadTitleMatch(d.animeTitle, targetStr)) return true;
                             return false;
-                        }) || null;
+                        });
+                        if (fallback) offline = await downloadService.loadMedia(fallback);
                     }
                     const hasOfflineMedia = Boolean(
                         (offline?.filePath && (offline.fileSize || 0) > 0) ||
@@ -201,7 +205,7 @@ export function useStreams(scraperSession: string | null, animeTitle?: string, a
                     console.warn('Error checking offline download:', e);
                 }
 
-                if (!navigator.onLine) {
+                if (!getCurrentOnlineStatus()) {
                     return offlineStream ? [offlineStream] : [];
                 }
 
@@ -448,6 +452,14 @@ export function useStreams(scraperSession: string | null, animeTitle?: string, a
         resolveStreamDataWithFallback,
         getEpisodeCacheKey,
     ]);
+
+    useEffect(() => {
+        if (previousOnline.current === online) return;
+        previousOnline.current = online;
+        streamCache.current.clear();
+        // Retry an interrupted lookup without restarting a working offline video.
+        if (currentEpisode && !currentStream) void loadStream(currentEpisode);
+    }, [online, currentEpisode, currentStream, loadStream]);
 
     useEffect(() => {
         try {

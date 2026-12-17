@@ -229,7 +229,7 @@ export function AppRoutes() {
 
     if (!isOnline && !isOfflineAllowedPath(location.pathname)) {
         if (!didInitialRedirectRef.current) {
-            return <Navigate to="/library" replace />;
+            return null; // The effect above performs the single offline redirect.
         }
         return (
             <main className="relative z-10">

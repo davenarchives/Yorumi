@@ -1,3 +1,4 @@
+import { retryTransfer, runDownloadWorkers } from './downloadWorkers';
 // IndexedDB storage and downloader for offline Manga chapters
 import type { MangaPage, MangaChapter } from '../types/manga';
 import { mangaService } from './mangaService';
@@ -5,8 +6,9 @@ import { supportsReadingExports, exportMangaPage, deleteReadingExport } from '..
 import { API_BASE, API_ORIGIN } from '../config/api';
 import { createLocalMediaProxyUrl } from '../platform/localMediaProxy';
 import { isNativeMobile } from '../platform/runtime';
-import { cacheImage, getCachedImage, prefetchImages } from './offlineImageCache';
-import { deleteNativeDownload, downloadToNativeStorage, isAndroidDownloadStorageAvailable } from '../platform/nativeDownloadStorage';
+import { createDownloadIndex, downloadCovers } from './downloadIndex';
+import { cacheImage } from './offlineImageCache';
+import { cancelNativeDownload, deleteNativeDownload, downloadToNativeStorage, isAndroidDownloadStorageAvailable } from '../platform/nativeDownloadStorage';
 
 export interface DownloadedMangaPage {
     pageNumber: number;
@@ -39,7 +41,8 @@ export interface ActiveMangaDownloadProgress {
     chapterId: string;
     chapterTitle: string;
     progress: number; // 0 to 100
-    status: 'downloading' | 'completed' | 'error';
+    cover?: string;
+    status: 'queued' | 'downloading' | 'completed' | 'error';
     downloadedPages: number;
     totalPages: number;
     error?: string;
@@ -94,6 +97,10 @@ async function getProxiedImageUrl(rawUrl: string): Promise<string> {
     return rawUrl;
 }
 
+const chapters = createDownloadIndex<DownloadedMangaChapter>(getDB, STORE_NAME, item => ({
+    ...item, pages: [],
+}));
+
 export const mangaDownloadService = {
     getChapterKey(mangaId: string | number, chapterId: string | number): string {
         const m = String(mangaId || '').trim();
@@ -102,42 +109,9 @@ export const mangaDownloadService = {
     },
 
     async getDownloads(): Promise<DownloadedMangaChapter[]> {
-        try {
-            const db = await getDB();
-            const items = await new Promise<DownloadedMangaChapter[]>((resolve, reject) => {
-                const tx = db.transaction(STORE_NAME, 'readonly');
-                const store = tx.objectStore(STORE_NAME);
-                const req = store.getAll();
-                req.onsuccess = () => resolve((req.result as DownloadedMangaChapter[]) || []);
-                req.onerror = () => reject(req.error);
-            });
-
-            if (typeof navigator !== 'undefined' && navigator.onLine) {
-                prefetchImages(items.map((i) => i.mangaImage)).catch(() => undefined);
-            }
-
-            return Promise.all(
-                items.map(async (item) => {
-                    const cachedImage = await getCachedImage(item.mangaImage).catch(() => null);
-                    const pages = (item.pages || []).map((p) => {
-                        if (p.filePath) {
-                            return { ...p, imageUrl: nativeFileUrl(p.filePath) };
-                        }
-                        if (p.blob) {
-                            return { ...p, imageUrl: URL.createObjectURL(p.blob) };
-                        }
-                        return p;
-                    });
-                    return {
-                        ...item,
-                        mangaImage: cachedImage || item.mangaImage,
-                        pages,
-                    };
-                })
-            );
-        } catch {
-            return [];
-        }
+        const items = await chapters.list();
+        const covers = await downloadCovers(items.map(item => item.mangaImage));
+        return items.map(item => ({ ...item, mangaImage: covers.get(item.mangaImage) || item.mangaImage }));
     },
 
     async getChapter(
@@ -148,7 +122,6 @@ export const mangaDownloadService = {
         alternateMangaIds?: Array<string | number | undefined | null>
     ): Promise<DownloadedMangaChapter | undefined> {
         try {
-            const db = await getDB();
             let chapter: DownloadedMangaChapter | undefined;
 
             const candidateMangaIds = Array.from(
@@ -161,27 +134,13 @@ export const mangaDownloadService = {
 
             for (const candidateId of candidateMangaIds) {
                 const key = this.getChapterKey(candidateId, chapterId);
-                chapter = await new Promise<DownloadedMangaChapter | undefined>((resolve, reject) => {
-                    const tx = db.transaction(STORE_NAME, 'readonly');
-                    const store = tx.objectStore(STORE_NAME);
-                    const req = store.get(key);
-                    req.onsuccess = () => resolve(req.result as DownloadedMangaChapter | undefined);
-                    req.onerror = () => reject(req.error);
-                });
+                chapter = await chapters.get(key);
                 if (chapter) break;
             }
 
-            // Safe fallback: scan raw IndexedDB records WITHOUT creating ObjectURLs or
-            // hydrating posters for unrelated chapters (keeps undownloaded lookups < 5ms).
-            // ONLY match by full unique chapterUrl OR BOTH series identity AND chapterId.
+            // Match against lightweight rows, then read only the chosen chapter.
             if (!chapter) {
-                const all = await new Promise<DownloadedMangaChapter[]>((resolve, reject) => {
-                    const tx = db.transaction(STORE_NAME, 'readonly');
-                    const store = tx.objectStore(STORE_NAME);
-                    const req = store.getAll();
-                    req.onsuccess = () => resolve((req.result as DownloadedMangaChapter[]) || []);
-                    req.onerror = () => reject(req.error);
-                });
+                const all = await chapters.list();
                 const strChId = String(chapterId || '').trim();
                 const strChUrl = String(chapterUrl || '').trim();
                 const isUniqueUrl = /^https?:\/\//i.test(strChUrl) || (strChUrl.includes('/') && strChUrl.length > 12);
@@ -189,7 +148,7 @@ export const mangaDownloadService = {
                 const targetTitle = normTitle(mangaTitle);
                 const idSet = new Set(candidateMangaIds.map((id) => id.toLowerCase()));
 
-                chapter = all.find((c) => {
+                const match = all.find((c) => {
                     const savedUrl = String(c.chapterUrl || '').trim();
                     if (isUniqueUrl && savedUrl && savedUrl === strChUrl) {
                         return true;
@@ -203,6 +162,7 @@ export const mangaDownloadService = {
                     const titleMatches = Boolean(targetTitle && normTitle(c.mangaTitle) === targetTitle);
                     return idMatches || titleMatches;
                 });
+                if (match) chapter = await chapters.get(match.id);
             }
 
             if (chapter && chapter.pages && chapter.pages.length > 0) {
@@ -227,7 +187,7 @@ export const mangaDownloadService = {
     },
 
     async isChapterDownloaded(mangaId: string | number, chapterId: string | number): Promise<boolean> {
-        const ch = await this.getChapter(mangaId, chapterId);
+        const ch = await chapters.get(this.getChapterKey(mangaId, chapterId));
         return Boolean(ch && ch.pages && ch.pages.length > 0);
     },
 
@@ -237,6 +197,7 @@ export const mangaDownloadService = {
             mangaTitle: string;
             mangaImage: string;
             chapter: MangaChapter;
+            signal?: AbortSignal;
         },
         onProgress?: (progress: ActiveMangaDownloadProgress) => void
     ): Promise<DownloadedMangaChapter> {
@@ -269,63 +230,53 @@ export const mangaDownloadService = {
         const downloadedPages: DownloadedMangaPage[] = [];
         let totalBytes = 0;
 
-        // 2. Fetch page images in small parallel batches
-        const BATCH_SIZE = 4;
-        for (let i = 0; i < totalPages; i += BATCH_SIZE) {
-            const batch = rawPages.slice(i, i + BATCH_SIZE);
-            await Promise.all(
-                batch.map(async (page: MangaPage, bIdx: number) => {
-                    const pageIndex = i + bIdx;
-                    try {
-                        const proxiedUrl = await getProxiedImageUrl(page.imageUrl);
-                        if (isAndroidDownloadStorageAvailable()) {
-                            const extensionMatch = page.imageUrl.match(/\.(png|webp|jpe?g)(?:[?#]|$)/i);
-                            const extension = extensionMatch?.[1]?.toLowerCase().replace('jpeg', 'jpg') || 'jpg';
-                            const result = await downloadToNativeStorage({
-                                operationId: `manga:${key}:${page.pageNumber}`,
-                                url: proxiedUrl,
-                                relativePath: `Manga/${params.mangaId}/${params.chapter.id}/${String(page.pageNumber).padStart(3, '0')}.${extension}`,
-                            });
-                            totalBytes += result.fileSize;
-                            downloadedPages[pageIndex] = {
-                                pageNumber: page.pageNumber,
-                                imageUrl: result.fileUrl,
-                                filePath: result.filePath,
-                            };
-                            return;
-                        }
-                        const res = await fetch(proxiedUrl);
-                        if (!res.ok) throw new Error(`Failed to fetch page ${page.pageNumber}`);
-                        const blob = await res.blob();
-                        totalBytes += blob.size;
-
-                        const blobUrl = URL.createObjectURL(blob);
-                        downloadedPages[pageIndex] = {
-                            pageNumber: page.pageNumber,
-                            imageUrl: blobUrl,
-                            blob: blob,
-                        };
-                    } catch (error) {
-                        if (isAndroidDownloadStorageAvailable()) throw error;
-                        downloadedPages[pageIndex] = {
-                            pageNumber: page.pageNumber,
-                            imageUrl: page.imageUrl,
-                        };
-                    }
-                })
-            );
-
-            const progressPct = Math.min(95, Math.round(((i + batch.length) / totalPages) * 90) + 5);
+        // Four continuous workers keep slow pages from stalling an entire batch.
+        let finished = 0;
+        await runDownloadWorkers(rawPages, 4, async (page, pageIndex) => {
+            const operationId = `manga:${key}:${page.pageNumber}`;
+            const cancel = () => void cancelNativeDownload(operationId).catch(() => undefined);
+            params.signal?.addEventListener('abort', cancel, { once: true });
+            try {
+                const proxiedUrl = await getProxiedImageUrl(page.imageUrl);
+                if (isAndroidDownloadStorageAvailable()) {
+                    const extensionMatch = page.imageUrl.match(/\.(png|webp|jpe?g)(?:[?#]|$)/i);
+                    const extension = extensionMatch?.[1]?.toLowerCase().replace('jpeg', 'jpg') || 'jpg';
+                    const result = await retryTransfer(() => downloadToNativeStorage({
+                        operationId,
+                        url: proxiedUrl,
+                        relativePath: `Manga/${params.mangaId}/${params.chapter.id}/${String(page.pageNumber).padStart(3, '0')}.${extension}`,
+                    }), params.signal);
+                    totalBytes += result.fileSize;
+                    downloadedPages[pageIndex] = {
+                        pageNumber: page.pageNumber, imageUrl: result.fileUrl, filePath: result.filePath,
+                    };
+                } else {
+                    const blob = await retryTransfer(async () => {
+                        const res = await fetch(proxiedUrl, { signal: params.signal });
+                        if (!res.ok) throw new Error(`HTTP ${res.status} for page ${page.pageNumber}`);
+                        const image = await res.blob();
+                        if (!image.size) throw new Error('Empty page');
+                        return image;
+                    }, params.signal);
+                    totalBytes += blob.size;
+                    downloadedPages[pageIndex] = { pageNumber: page.pageNumber, imageUrl: page.imageUrl, blob };
+                }
+            } finally {
+                params.signal?.removeEventListener('abort', cancel);
+            }
+            params.signal?.throwIfAborted();
+            finished++;
             onProgress?.({
                 mangaId: String(params.mangaId),
                 chapterId: String(params.chapter.id),
                 chapterTitle: params.chapter.title,
-                progress: progressPct,
+                progress: Math.round(5 + 90 * finished / totalPages),
                 status: 'downloading',
-                downloadedPages: Math.min(totalPages, i + batch.length),
+                downloadedPages: finished,
                 totalPages,
             });
-        }
+        });
+        params.signal?.throwIfAborted();
 
         // 3. Save to IndexedDB
         const chapterRecord: DownloadedMangaChapter = {
@@ -343,14 +294,7 @@ export const mangaDownloadService = {
             fileSize: totalBytes,
         };
 
-        const db = await getDB();
-        await new Promise<void>((resolve, reject) => {
-            const tx = db.transaction(STORE_NAME, 'readwrite');
-            const store = tx.objectStore(STORE_NAME);
-            const req = store.put(chapterRecord);
-            req.onsuccess = () => resolve();
-            req.onerror = () => reject(req.error);
-        });
+        await chapters.save(chapterRecord);
 
         if (supportsReadingExports()) {
             await this.exportChapter(chapterRecord);
@@ -386,17 +330,18 @@ export const mangaDownloadService = {
 
     async syncExistingDownloadsToDisk(): Promise<void> {
         if (!supportsReadingExports()) return;
-        for (const chapter of await this.getDownloads()) {
-            if (localStorage.getItem(`yorumi_manga_export_${chapter.id}`)) continue;
+        for (const summary of await chapters.list()) {
+            if (localStorage.getItem(`yorumi_manga_export_${summary.id}`)) continue;
+            const chapter = await chapters.get(summary.id);
+            if (!chapter) continue;
             try { await this.exportChapter(chapter); } catch (error) { console.warn('Unable to export existing manga chapter:', error); }
         }
     },
 
     async deleteDownload(mangaId: string | number, chapterId: string | number): Promise<void> {
         try {
-            const db = await getDB();
             const key = this.getChapterKey(mangaId, chapterId);
-            const chapter = await this.getChapter(mangaId, chapterId);
+            const chapter = await chapters.get(key);
 
             if (chapter && supportsReadingExports()) {
                 await deleteReadingExport('Manga', { title: chapter.mangaTitle, id: chapter.mangaId, chapter: chapter.chapterTitle, chapterId: chapter.chapterId });
@@ -404,16 +349,10 @@ export const mangaDownloadService = {
             }
 
             if (chapter?.pages) {
-                await Promise.all(chapter.pages.map((page) => deleteNativeDownload(page.filePath)));
+                for (const page of chapter.pages) await deleteNativeDownload(page.filePath);
             }
 
-            await new Promise<void>((resolve, reject) => {
-                const tx = db.transaction(STORE_NAME, 'readwrite');
-                const store = tx.objectStore(STORE_NAME);
-                const req = store.delete(key);
-                req.onsuccess = () => resolve();
-                req.onerror = () => reject(req.error);
-            });
+            await chapters.remove(key);
 
             if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('yorumi-manga-downloads-updated'));

@@ -1,3 +1,4 @@
+import { USES_LOCAL_SOURCES } from '../../../config/api';
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -30,7 +31,9 @@ const Top100Manga: React.FC<Top100MangaProps> = ({ onMangaClick }) => {
                     setLoading(false);
                     return;
                 }
-                const fallback = (await mangaService.getHomeSections()).top;
+                const fallback = USES_LOCAL_SOURCES
+                    ? (await mangaService.getTopManga()).data
+                    : (await mangaService.getHomeSections()).top;
                 if (mounted && fallback && fallback.length > 0) {
                     setMangaList(fallback);
                 }
@@ -72,7 +75,7 @@ const Top100Manga: React.FC<Top100MangaProps> = ({ onMangaClick }) => {
     if (mangaList.length === 0) return null;
 
     return (
-        <section className="mb-10">
+        <section className="ranked-section mb-10">
             {/* Header */}
             <div className="mb-4 flex items-center justify-between gap-4">
                 <h2 className="text-[20px] sm:text-[22px] font-extrabold text-white tracking-tight">Top 100 Manga</h2>

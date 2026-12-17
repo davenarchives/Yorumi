@@ -109,6 +109,7 @@ export default function ReadingSpotlight({ theme, items, onSelect, onRead, onDet
                                         draggable={false}
                                         decoding="async"
                                         loading="eager"
+                                        fetchPriority={idx === selectedIndex ? 'high' : 'low'}
                                         className="hidden md:block h-full w-full scale-105 object-cover object-center blur-sm select-none pointer-events-none"
                                     />
                                 )}
@@ -121,6 +122,7 @@ export default function ReadingSpotlight({ theme, items, onSelect, onRead, onDet
                                         draggable={false}
                                         decoding="async"
                                         loading="eager"
+                                        fetchPriority={idx === selectedIndex ? 'high' : 'low'}
                                         className="md:hidden h-full w-full object-cover object-top select-none pointer-events-none"
                                     />
                                 )}

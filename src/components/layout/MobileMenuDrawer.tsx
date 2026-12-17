@@ -56,7 +56,7 @@ interface MobileMenuDrawerProps {
     pendingSubpage?: PendingMenuSubpage | null;
 }
 
-const DRAWER_TRANSITION_MS = 220;
+const DRAWER_TRANSITION_MS = 180;
 const DRAWER_EASING = 'cubic-bezier(0.25, 1, 0.5, 1)';
 let reopenWithoutAnimation = false;
 
@@ -165,8 +165,8 @@ export default function MobileMenuDrawer({
                 }, 50);
                 return () => window.clearTimeout(timer);
             }
-            const raf = window.requestAnimationFrame(() => {
-                window.requestAnimationFrame(() => setVisible(true));
+            let raf = window.requestAnimationFrame(() => {
+                raf = window.requestAnimationFrame(() => setVisible(true));
             });
             return () => window.cancelAnimationFrame(raf);
         } else {
@@ -331,7 +331,7 @@ export default function MobileMenuDrawer({
         >
             <aside
                 ref={drawerRef}
-                className="flex h-full w-[84vw] max-w-[340px] flex-col bg-[#0d0e14]/78 backdrop-blur-2xl text-white border-l border-white/10 pb-[max(env(safe-area-inset-bottom,0px),16px)] will-change-transform"
+                className="flex h-full w-[84vw] max-w-[340px] flex-col bg-[#0d0e14]/95 backdrop-blur-sm text-white border-l border-white/10 pb-[max(env(safe-area-inset-bottom,0px),16px)] will-change-transform"
                 style={{
                     paddingTop: downloadedOnly ? '8px' : 'max(env(safe-area-inset-top, 0px), 16px)',
                     transform: visible ? 'translateX(0px)' : 'translateX(100%)',
@@ -445,7 +445,7 @@ export default function MobileMenuDrawer({
             {/* Desktop & Tablet Sub-Drawer: slides smoothly from the right with frosted glass */}
             {isDesktopViewport && activeSubpage && (
                 <section
-                    className="fixed right-0 bottom-0 z-[2147483616] flex w-[84vw] max-w-[340px] flex-col border-l border-white/10 bg-[#0d0e14]/78 backdrop-blur-2xl text-white shadow-2xl shadow-black/80 will-change-transform"
+                    className="fixed right-0 bottom-0 z-[2147483616] flex w-[84vw] max-w-[340px] flex-col border-l border-white/10 bg-[#0d0e14]/95 backdrop-blur-sm text-white shadow-2xl shadow-black/80 will-change-transform"
                     style={{
                         top: isDesktopAppBar
                             ? 'calc(2rem + var(--yorumi-mode-banner-height, 0px))'

@@ -7,7 +7,9 @@ export const detectNovelEdition = (value: string): NovelEditionKind => {
     return 'unknown';
 };
 
-export const normalizeNovelTitle = (value: string) => String(value || '')
+export const foldNovelAccents = (value: string) => value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+
+export const normalizeNovelTitle = (value: string) => foldNovelAccents(String(value || ''))
     .toLowerCase()
     .replace(/['\u2019\u2018`]/g, '')
     .replace(/[^a-z0-9]+/g, ' ')

@@ -43,7 +43,7 @@ export const RankBadge: React.FC<RankBadgeProps> = ({ rank, className = '' }) =>
         <span
             className={`inline-flex items-center justify-center rounded-full font-black text-neutral-950 shadow-[0_4px_12px_rgba(0,0,0,0.45)] select-none leading-none tabular-nums tracking-tight ${
                 isThreeDigits
-                    ? 'h-8 min-w-[34px] px-1.5 text-[11px] sm:h-9 sm:min-w-[38px] sm:text-xs'
+                    ? 'h-9 w-9 text-[11px] sm:h-10 sm:w-10 sm:text-xs'
                     : 'h-8 w-8 text-[11.5px] sm:h-9 sm:w-9 sm:text-[12.5px]'
             } ${className}`}
             style={{ backgroundColor: bgColor }}

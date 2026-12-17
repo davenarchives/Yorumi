@@ -1,3 +1,4 @@
+import CatalogBackButton from '../components/ui/CatalogBackButton';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { animeService } from '../services/animeService';
@@ -166,6 +167,7 @@ export default function Top100Page({ mediaType }: Top100PageProps) {
 
     return (
         <div className="min-h-screen pb-20 relative bg-[#08090d] text-white">
+            <CatalogBackButton fallback={isAnime ? '/' : isManga ? '/manga' : '/ln'} />
             {/* Hero Backdrop (portrait poster on mobile, landscape backdrop on desktop) */}
             {(mobileBackdrop || backdrop) && (
                 <div

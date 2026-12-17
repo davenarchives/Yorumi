@@ -127,7 +127,7 @@ const LNChapterList = ({
                         const isRead = readChapters.has(String(ch.id));
                         const isDownloaded = isChapterDownloaded(novelId, ch.id);
                         const progress = getDownloadProgress(novelId, ch.id);
-                        const isDownloading = progress?.status === 'downloading';
+                        const isDownloading = progress?.status === 'queued' || progress?.status === 'downloading';
 
                         const titleMatch = ch.title.match(/^(Arc\s+\d+[\s–—,-]*(?:Chapter\s*)?[\d.]+|Vol(?:ume)?\s*[\d.]+\s*(?:Chapter\s*)?[\d.]+|Chapter\s+[\d.]+|Ch\.\s*[\d.]+)(?:\s*[:–—,-]\s*["'«]?(.*?)["'»]?)?$/i);
                         const mainStr = titleMatch ? titleMatch[1].trim() : ch.title.split(/[:–—]/)[0].trim();
@@ -192,7 +192,7 @@ const LNChapterList = ({
                         const isRead = readChapters.has(String(ch.id));
                         const isDownloaded = isChapterDownloaded(novelId, ch.id);
                         const progress = getDownloadProgress(novelId, ch.id);
-                        const isDownloading = progress?.status === 'downloading';
+                        const isDownloading = progress?.status === 'queued' || progress?.status === 'downloading';
 
                         const titleMatch = ch.title.match(/^(Arc\s+\d+[\s–—,-]*(?:Chapter\s*)?[\d.]+|Vol(?:ume)?\s*[\d.]+\s*(?:Chapter\s*)?[\d.]+|Chapter\s+[\d.]+|Ch\.\s*[\d.]+)(?:\s*[:–—,-]\s*["'«]?(.*?)["'»]?)?$/i);
                         const mainStr = titleMatch ? titleMatch[1].trim() : ch.title.split(/[:–—]/)[0].trim();
@@ -284,6 +284,7 @@ export default function LNDetailsPage() {
     const [serverLN, setServerLN] = useState<LightNovel | null>(routeLN);
     const [chapters, setChapters] = useState<LNChapter[]>([]);
     const [loading, setLoading] = useState(true);
+    const [chapterRetry, setChapterRetry] = useState(0);
     const [loadingChapters, setLoadingChapters] = useState(true);
     const [compactFab, setCompactFab] = useState(false);
 
@@ -325,6 +326,7 @@ export default function LNDetailsPage() {
     useEffect(() => {
         if (!id) return;
         let mounted = true;
+        setServerLN(routeLN);
         setLoading(!routeLN);
         setLoadingChapters(true);
         setChapters([]);
@@ -345,39 +347,42 @@ export default function LNDetailsPage() {
                         ? lnService.resolveScraperId(earlyTitles)
                         : Promise.resolve(null);
 
-                const [fullDetails, earlyResolvedId] = await Promise.all([
-                    lnService.getDetails(id).catch(() => null),
-                    earlyResolvePromise,
-                ]);
+                const metadata = lnService.getDetails(id).catch(() => null).then((fullDetails) => {
+                    let fetchedLN = routeLN;
+                    if (fullDetails) {
+                        fetchedLN = routeLN
+                            ? {
+                                ...routeLN,
+                                ...fullDetails,
+                                title: fullDetails.title || routeLN.title,
+                                images: fullDetails.images || routeLN.images,
+                                synopsis: fullDetails.synopsis || routeLN.synopsis,
+                            }
+                            : fullDetails;
+                    }
+                    if (mounted) {
+                        if (fetchedLN) setServerLN(fetchedLN);
+                        setLoading(false);
+                    }
+                    return fetchedLN;
+                });
 
-                let fetchedLN = routeLN;
-                if (fullDetails) {
-                    fetchedLN = routeLN
-                        ? {
-                            ...routeLN,
-                            ...fullDetails,
-                            title: fullDetails.title || routeLN.title,
-                            images: fullDetails.images || routeLN.images,
-                            synopsis: fullDetails.synopsis || routeLN.synopsis,
-                        }
-                        : fullDetails;
-                }
-                if (mounted && fetchedLN) {
-                    setServerLN(fetchedLN);
-                    setLoading(false);
-                }
+                const earlyResolvedId = await earlyResolvePromise;
+                const fetchedLN = earlyResolvedId && routeLN ? routeLN : await metadata;
+                if (!mounted) return;
 
                 // Resolve scraper ID if not resolved by the early parallel pass
                 let scraperId = String(earlyResolvedId || fetchedLN?.scraper_id || (id.includes(':') ? id : '')).trim();
                 if (!scraperId) {
-                    const resolved = await lnService.resolveScraperId([
+                    const titles = [
                         fetchedLN?.title_english,
                         fetchedLN?.title,
                         fetchedLN?.title_romaji,
                         ...(Array.isArray(fetchedLN?.synonyms) ? fetchedLN.synonyms : []),
-                    ].filter(Boolean) as string[]);
-                    if (resolved) {
-                        scraperId = resolved;
+                    ].filter(Boolean) as string[];
+                    const newTitles = titles.filter(title => !earlyTitles.includes(title));
+                    if (newTitles.length) {
+                        scraperId = await lnService.resolveScraperId(newTitles) || '';
                     }
                 }
 
@@ -397,10 +402,13 @@ export default function LNDetailsPage() {
                     }
                 }
 
+                if (mounted && scraperDetails?.chapters) {
+                    setChapters(scraperDetails.chapters);
+                    setLoadingChapters(false);
+                }
+                // Apply metadata first so a late response cannot overwrite chapter fields.
+                await metadata;
                 if (mounted && scraperDetails) {
-                    if (scraperDetails.chapters) {
-                        setChapters(scraperDetails.chapters);
-                    }
                     setServerLN((prev) => prev ? {
                         ...prev,
                         scraper_id: scraperId,
@@ -425,7 +433,7 @@ export default function LNDetailsPage() {
         return () => {
             mounted = false;
         };
-    }, [id, routeLN]);
+    }, [id, routeLN, chapterRetry]);
 
     const matchingLNDownloads = useMemo(() => {
         if (!id && !serverLN) return [];
@@ -653,7 +661,7 @@ export default function LNDetailsPage() {
                     genres={ln.genres?.map((genre) => genre.name)}
                     inList={isBookmarked}
                     inFavorites={isFavoriteLN(lnId)}
-                    loading={loadingChapters}
+                    loading={loadingChapters && !effectiveChapters.length}
                     canRead={effectiveChapters.length > 0}
                     readLabel="Read"
                     onRead={() => {
@@ -701,7 +709,7 @@ export default function LNDetailsPage() {
                     </div>
 
                     <div id="chapters-section" className={`pt-2 ${activeSectionTab === 'chapters' ? 'block' : 'hidden'}`}>
-                        {loadingChapters ? (
+                        {loadingChapters && !effectiveChapters.length ? (
                             <div className="mt-4 bg-transparent p-0 animate-pulse">
                                 <div className="flex items-center justify-between gap-4 mb-6">
                                     <div className="h-7 w-32 bg-white/10 rounded-lg" />
@@ -770,6 +778,9 @@ export default function LNDetailsPage() {
                         ) : (
                             <div className="text-gray-500 text-center py-4 space-y-2">
                                 <div>No readable chapters returned from novel sources.</div>
+                                <button type="button" className="rounded-full bg-white/10 px-4 py-2 text-white" onClick={() => setChapterRetry(n => n + 1)}>
+                                    Retry chapters
+                                </button>
                             </div>
                         )}
                     </div>

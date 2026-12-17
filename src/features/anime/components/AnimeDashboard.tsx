@@ -1,3 +1,6 @@
+import { isMobileShell } from '../../../platform/runtime';
+import DeferredSection from '../../../components/ui/DeferredSection';
+import { getHomeSeason } from '../../../utils/animeSeason';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, m } from 'framer-motion';
@@ -48,15 +51,7 @@ interface AnimeDashboardProps {
 
 type BrowseTab = 'newest' | 'popular' | 'top_rated';
 
-const getCurrentSeasonHeader = (): string => {
-    const now = new Date();
-    const month = now.getMonth() + 1;
-    const year = now.getFullYear();
-    const season =
-        month <= 3 ? 'Winter' : month <= 6 ? 'Spring' : month <= 9 ? 'Summer' : 'Fall';
-    return `Airing ${season} ${year}`;
-};
-
+let lastBrowseTab: BrowseTab = 'newest';
 let cachedDailyAnime: Anime[] = [];
 let cachedTmdbTrending: Anime[] = [];
 
@@ -83,7 +78,7 @@ export default function AnimeDashboard({
     onAnimeHover,
 }: AnimeDashboardProps) {
     const navigate = useNavigate();
-    const [browseTab, setBrowseTab] = useState<BrowseTab>('newest');
+    const [browseTab, setBrowseTab] = useState<BrowseTab>(lastBrowseTab);
     const [browsePage, setBrowsePage] = useState(0);
     const [browseExtraByTab, setBrowseExtraByTab] = useState<Record<BrowseTab, { items: Anime[]; apiPage: number; hasMore: boolean; loading: boolean }>>({
         newest: { items: [], apiPage: 1, hasMore: true, loading: false },
@@ -122,6 +117,7 @@ export default function AnimeDashboard({
 
     // Ambient Mood Background State (blends full page with active spotlight cover like Vivarium)
     const [activeBackdrop, setActiveBackdrop] = useState<string>(() => {
+        if (isMobileShell()) return '';
         const first = spotlightAnime[0];
         if (!first) return '';
         const cached = tmdbService.getCachedBackdropForAnime(first);
@@ -131,6 +127,7 @@ export default function AnimeDashboard({
 
     useEffect(() => {
         if (!activeBackdrop && spotlightAnime.length > 0) {
+            if (isMobileShell()) return;
             const first = spotlightAnime[0];
             const cached = tmdbService.getCachedBackdropForAnime(first);
             const raw = cached || (first as any).backgroundCover || (first as any).backdrop || (first as any).bannerImage || first.anilist_banner_image;
@@ -264,11 +261,12 @@ export default function AnimeDashboard({
     };
 
     const handleBrowseTabChange = (tab: BrowseTab) => {
+        lastBrowseTab = tab;
         setBrowseTab(tab);
         setBrowsePage(0);
     };
 
-    const airingSeasonTitle = useMemo(() => getCurrentSeasonHeader(), []);
+    const currentSeason = getHomeSeason();
 
     return (
         <div className="media-home-perf relative min-h-screen bg-[#070707] overflow-x-hidden text-white">
@@ -310,7 +308,7 @@ export default function AnimeDashboard({
                     onAnimeClick={onAnimeClick}
                     onWatchClick={(anime) => onWatchClick(anime)}
                     onAnimeHover={onAnimeHover}
-                    onBackdropChange={setActiveBackdrop}
+                    onBackdropChange={isMobileShell() ? undefined : setActiveBackdrop}
                 />
             )}
 
@@ -342,165 +340,161 @@ export default function AnimeDashboard({
                         />
 
                         {/* 2. Trending Now */}
-                        <AnimeLandscapeCarousel
-                            title="Trending Now"
-                            animeList={tmdbTrending}
-                            isLoading={tmdbTrendingLoading}
-                            columns={3}
-                            onAnimeClick={onAnimeClick}
-                            onWatchClick={(anime) => onWatchClick(anime, 1)}
-                            onMouseEnter={onAnimeHover}
-                        />
+                        <DeferredSection name="anime-trending">
+                            <AnimeLandscapeCarousel
+                                title="Trending Now"
+                                animeList={tmdbTrending}
+                                isLoading={tmdbTrendingLoading}
+                                columns={3}
+                                onAnimeClick={onAnimeClick}
+                                onWatchClick={(anime) => onWatchClick(anime, 1)}
+                                onMouseEnter={onAnimeHover}
+                            />
+                        </DeferredSection>
 
                         {/* 3. Airing (Current Season) */}
-                        <AnimeLandscapeCarousel
-                            title={airingSeasonTitle}
-                            animeList={popularSeason}
-                            isLoading={popularSeasonLoading}
-                            columns={3}
-                            onAnimeClick={onAnimeClick}
-                            onWatchClick={(anime) => onWatchClick(anime, 1)}
-                            onMouseEnter={onAnimeHover}
-                            onSeeAll={() => navigate('/anime/browse?tab=airing')}
-                        />
+                        <DeferredSection name="anime-season">
+                            <AnimeLandscapeCarousel
+                                title={`Airing ${currentSeason.label}`}
+                                animeList={popularSeason}
+                                isLoading={popularSeasonLoading}
+                                columns={3}
+                                onAnimeClick={onAnimeClick}
+                                onWatchClick={(anime) => onWatchClick(anime, 1)}
+                                onMouseEnter={onAnimeHover}
+                                onSeeAll={() => navigate(`/anime/browse?tab=popular&season=${currentSeason.season}&year=${currentSeason.year}`)}
+                            />
+                        </DeferredSection>
 
                         {/* 4. Browse Anime (Newest / Popular / Top rated) */}
-                        <section className="relative z-20 mb-10">
-                            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                                <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+                        <DeferredSection name="anime-browse">
+                            <section className="relative z-20 mb-10">
+                                <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                                     <h2 className="text-[20px] sm:text-[22px] font-extrabold text-white tracking-tight">
                                         Browse Anime
                                     </h2>
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex min-w-0 items-center gap-2 sm:flex-1 sm:gap-3">
+                                        <div role="group" aria-label="Browse anime controls" className="flex min-w-0 items-center gap-2 overflow-x-auto no-scrollbar max-sm:pr-6 max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent_100%)]">
+                                            {(['newest', 'popular', 'top_rated'] as const).map(tab => (
+                                                <button
+                                                    key={tab}
+                                                    type="button"
+                                                    aria-pressed={browseTab === tab}
+                                                    onClick={event => {
+                                                        event.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+                                                        handleBrowseTabChange(tab);
+                                                    }}
+                                                    className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs sm:text-[13px] font-bold transition-colors cursor-pointer ${
+                                                        browseTab === tab
+                                                            ? 'bg-[#0596ff] text-white'
+                                                            : 'bg-white/10 text-white/75 active:bg-white/20 hover:bg-white/[0.16] hover:text-white'
+                                                    }`}
+                                                >
+                                                    {tab === 'newest' ? 'Newest' : tab === 'popular' ? 'Popular' : 'Top rated'}
+                                                </button>
+                                            ))}
+                                        </div>
                                         <button
                                             type="button"
-                                            onClick={() => handleBrowseTabChange('newest')}
-                                            className={`px-4 py-1.5 rounded-full text-xs sm:text-[13px] font-bold transition-all cursor-pointer border-0 outline-none focus:outline-none ${
-                                                browseTab === 'newest'
-                                                    ? 'bg-white text-neutral-950 shadow-sm'
-                                                    : 'bg-white/[0.08] hover:bg-white/[0.16] text-white/80 hover:text-white'
-                                            }`}
+                                            onClick={() => {
+                                                if (browseTab === 'popular') navigate('/anime/browse?tab=popular');
+                                                else if (browseTab === 'top_rated') navigate('/anime/browse?tab=top_rated');
+                                                else navigate('/anime/browse?tab=trending');
+                                            }}
+                                            className="ml-auto inline-flex h-8 shrink-0 items-center gap-1 text-xs sm:text-sm font-bold text-white/80 hover:text-white transition-colors cursor-pointer"
                                         >
-                                            Newest
+                                            <span>See all</span>
+                                            <ChevronRight className="w-4 h-4" />
                                         </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleBrowseTabChange('popular')}
-                                            className={`px-4 py-1.5 rounded-full text-xs sm:text-[13px] font-bold transition-all cursor-pointer border-0 outline-none focus:outline-none ${
-                                                browseTab === 'popular'
-                                                    ? 'bg-white text-neutral-950 shadow-sm'
-                                                    : 'bg-white/[0.08] hover:bg-white/[0.16] text-white/80 hover:text-white'
-                                            }`}
-                                        >
-                                            Popular
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleBrowseTabChange('top_rated')}
-                                            className={`px-4 py-1.5 rounded-full text-xs sm:text-[13px] font-bold transition-all cursor-pointer border-0 outline-none focus:outline-none ${
-                                                browseTab === 'top_rated'
-                                                    ? 'bg-white text-neutral-950 shadow-sm'
-                                                    : 'bg-white/[0.08] hover:bg-white/[0.16] text-white/80 hover:text-white'
-                                            }`}
-                                        >
-                                            Top rated
-                                        </button>
+                                        <div className="flex shrink-0 items-center gap-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={scrollBrowsePrev}
+                                                aria-label="Previous browse block"
+                                                className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.18] border-0 outline-none focus:outline-none flex items-center justify-center text-white/85 hover:text-white transition-all cursor-pointer"
+                                            >
+                                                <ChevronLeft className="w-4 h-4 stroke-[2.2]" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={scrollBrowseNext}
+                                                aria-label="Next browse block"
+                                                className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.18] border-0 outline-none focus:outline-none flex items-center justify-center text-white/85 hover:text-white transition-all cursor-pointer"
+                                            >
+                                                <ChevronRight className="w-4 h-4 stroke-[2.2]" />
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
 
-                                <div className="flex items-center gap-3 shrink-0">
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            if (browseTab === 'popular') navigate('/anime/browse?tab=popular');
-                                            else if (browseTab === 'top_rated') navigate('/anime/browse?tab=top_rated');
-                                            else navigate('/anime/browse?tab=trending');
-                                        }}
-                                        className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-white/80 hover:text-white transition-colors cursor-pointer mr-1"
-                                    >
-                                        <span>See all</span>
-                                        <ChevronRight className="w-4 h-4" />
-                                    </button>
-                                    <div className="flex items-center gap-1.5">
-                                        <button
-                                            type="button"
-                                            onClick={scrollBrowsePrev}
-                                            aria-label="Previous browse block"
-                                            className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.18] border-0 outline-none focus:outline-none flex items-center justify-center text-white/85 hover:text-white transition-all cursor-pointer"
-                                        >
-                                            <ChevronLeft className="w-4 h-4 stroke-[2.2]" />
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={scrollBrowseNext}
-                                            aria-label="Next browse block"
-                                            className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.18] border-0 outline-none focus:outline-none flex items-center justify-center text-white/85 hover:text-white transition-all cursor-pointer"
-                                        >
-                                            <ChevronRight className="w-4 h-4 stroke-[2.2]" />
-                                        </button>
-                                    </div>
+                                <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5">
+                                    {isBrowseLoading
+                                        ? Array.from({ length: 6 }).map((_, idx) => (
+                                              <AnimeLandscapeCardSkeleton key={idx} />
+                                          ))
+                                        : visibleBrowseItems.map((anime, idx) => (
+                                              <AnimeLandscapeCard
+                                                  key={`browse-${browseTab}-${browsePage}-${anime.id || anime.mal_id || idx}`}
+                                                  anime={anime}
+                                                  onClick={onAnimeClick}
+                                                  onWatchClick={(item) => onWatchClick(item, 1)}
+                                                  onMouseEnter={onAnimeHover}
+                                              />
+                                          ))}
                                 </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5">
-                                {isBrowseLoading
-                                    ? Array.from({ length: 6 }).map((_, idx) => (
-                                          <AnimeLandscapeCardSkeleton key={idx} />
-                                      ))
-                                    : visibleBrowseItems.map((anime, idx) => (
-                                          <AnimeLandscapeCard
-                                              key={`browse-${browseTab}-${browsePage}-${anime.id || anime.mal_id || idx}`}
-                                              anime={anime}
-                                              onClick={onAnimeClick}
-                                              onWatchClick={(item) => onWatchClick(item, 1)}
-                                              onMouseEnter={onAnimeHover}
-                                          />
-                                      ))}
-                            </div>
-                        </section>
+                            </section>
+                        </DeferredSection>
                     </div>
 
                     {/* Right Sidebar: Top Airing, Upcoming, Airing Schedule (Hidden on mobile) */}
                     <div className="hidden xl:block w-full xl:w-[340px] shrink-0">
-                        <AnimeHomeSidebar
-                            airingAnime={effectiveAiring}
-                            upcomingAnime={effectiveUpcoming}
-                            isLoading={(popularSeasonLoading || trendingLoading) && effectiveAiring.length === 0}
-                            onAnimeClick={onAnimeClick}
-                        />
+                        <DeferredSection name="AnimeHomeSidebar">
+                            <AnimeHomeSidebar
+                                airingAnime={effectiveAiring}
+                                upcomingAnime={effectiveUpcoming}
+                                isLoading={(popularSeasonLoading || trendingLoading) && effectiveAiring.length === 0}
+                                onAnimeClick={onAnimeClick}
+                            />
+                        </DeferredSection>
                     </div>
                 </div>
 
                 {/* Lower Full-Width Sections: Studios, Top Rated, Anime Movies */}
                 <div className="mt-4">
                     {/* 5. Studios */}
-                    <StudiosCarousel />
+                    <DeferredSection name="StudiosCarousel">
+                        <StudiosCarousel />
+                    </DeferredSection>
 
                     {/* 6. Top 100 Anime */}
-                    <AnimeLandscapeCarousel
-                        title="Top 100 Anime"
-                        animeList={effectiveTopRated}
-                        isLoading={topAnimeLoading && effectiveTopRated.length === 0}
-                        columns={4}
-                        showRanking
-                        seeAllLabel="View all"
-                        onAnimeClick={onAnimeClick}
-                        onWatchClick={(anime) => onWatchClick(anime, 1)}
-                        onMouseEnter={onAnimeHover}
-                        onSeeAll={() => navigate('/anime/top-100')}
-                    />
+                    <DeferredSection name="anime-top">
+                        <AnimeLandscapeCarousel
+                            title="Top 100 Anime"
+                            animeList={effectiveTopRated}
+                            isLoading={topAnimeLoading && effectiveTopRated.length === 0}
+                            columns={4}
+                            showRanking
+                            seeAllLabel="View all"
+                            onAnimeClick={onAnimeClick}
+                            onWatchClick={(anime) => onWatchClick(anime, 1)}
+                            onMouseEnter={onAnimeHover}
+                            onSeeAll={() => navigate('/anime/top-100')}
+                        />
+                    </DeferredSection>
 
                     {/* 7. Anime Movies */}
-                    <AnimeLandscapeCarousel
-                        title="Anime movies"
-                        animeList={effectiveMovies}
-                        isLoading={topAnimeLoading && effectiveMovies.length === 0}
-                        columns={4}
-                        onAnimeClick={onAnimeClick}
-                        onWatchClick={(anime) => onWatchClick(anime, 1)}
-                        onMouseEnter={onAnimeHover}
-                        onSeeAll={() => navigate('/anime/browse?format=MOVIE')}
-                    />
+                    <DeferredSection name="anime-movies">
+                        <AnimeLandscapeCarousel
+                            title="Anime movies"
+                            animeList={effectiveMovies}
+                            isLoading={topAnimeLoading && effectiveMovies.length === 0}
+                            columns={4}
+                            onAnimeClick={onAnimeClick}
+                            onWatchClick={(anime) => onWatchClick(anime, 1)}
+                            onMouseEnter={onAnimeHover}
+                            onSeeAll={() => navigate('/anime/browse?format=MOVIE')}
+                        />
+                    </DeferredSection>
                 </div>
             </div>
         </div>

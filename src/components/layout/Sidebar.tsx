@@ -77,6 +77,11 @@ const buildMangaRouteState = (item: ReadListItem) => ({
 
 export default function Sidebar() {
     const navigate = useNavigate();
+    const switchTab = (path: string) => {
+        // The router can still be rendering an earlier tap during a rapid sequence.
+        const current = window.location.hash.startsWith('#/') ? window.location.hash.slice(1) : window.location.pathname + window.location.search;
+        if (current !== path) navigate(path);
+    };
     const location = useLocation();
     const [isSearchOpen, setIsSearchOpen] = useState(false);
     const [searchType, setSearchType] = useState<'anime' | 'manga' | 'ln' | 'users'>('anime');
@@ -405,28 +410,28 @@ export default function Sidebar() {
                                 label="Anime"
                                 isActive={location.pathname === '/' || location.pathname.startsWith('/anime')}
                                 activeColorClass="text-yorumi-accent"
-                                onClick={() => startTransition(() => navigate('/'))}
+                                onClick={() => switchTab('/')}
                             />
                             <TabletRailItem
                                 icon={BookOpen}
                                 label="Manga"
                                 isActive={location.pathname === '/manga' || location.pathname.startsWith('/manga')}
                                 activeColorClass="text-yorumi-manga"
-                                onClick={() => startTransition(() => navigate('/manga'))}
+                                onClick={() => switchTab('/manga')}
                             />
                             <TabletRailItem
                                 icon={BookText}
                                 label="LN"
                                 isActive={location.pathname === '/ln' || location.pathname.startsWith('/ln')}
                                 activeColorClass="text-amber-300"
-                                onClick={() => startTransition(() => navigate('/ln'))}
+                                onClick={() => switchTab('/ln')}
                             />
                             <TabletRailItem
                                 icon={Library}
                                 label="Library"
                                 isActive={location.pathname === '/library'}
                                 activeColorClass="text-yorumi-accent"
-                                onClick={() => startTransition(() => navigate('/library'))}
+                                onClick={() => switchTab('/library')}
                             />
                         </nav>
 
@@ -473,7 +478,7 @@ export default function Sidebar() {
                             type="button"
                             onClick={() => toggleTabletSidebar(false)}
                             aria-label="Show sidebar"
-                            className="hidden md:flex fixed left-4 z-[150] h-10 w-10 items-center justify-center text-white/90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)] active:scale-90 transition-transform focus:outline-none"
+                            className="yorumi-tablet-rail-toggle hidden md:flex fixed left-4 z-[150] h-10 w-10 items-center justify-center text-white/90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)] active:scale-90 transition-transform focus:outline-none"
                             style={{
                                 top: 'calc(var(--yorumi-mode-banner-height, max(env(safe-area-inset-top, 0px), 16px)) + 0.5rem)',
                             }}
@@ -530,14 +535,13 @@ export default function Sidebar() {
                     >
                         <div className="flex items-center justify-around h-16">
                             <MobileNavItem icon={Compass} label="Explore" onClick={() => {
-                                void candidatePoolService.getCandidatePool();
                                 if (location.pathname === '/explore') window.dispatchEvent(new CustomEvent('yorumi-explore-refresh'));
-                                else startTransition(() => navigate('/explore'));
+                                else switchTab('/explore');
                             }} isActive={location.pathname === '/explore'} />
-                            <MobileNavItem icon={Tv} label="Anime" onClick={() => startTransition(() => navigate('/'))} isActive={location.pathname === '/' || location.pathname.startsWith('/anime')} />
-                            <MobileNavItem icon={BookOpen} label="Manga" onClick={() => startTransition(() => navigate('/manga'))} isActive={location.pathname.startsWith('/manga')} />
-                            <MobileNavItem icon={BookText} label="LN" onClick={() => startTransition(() => navigate('/ln'))} isActive={location.pathname.startsWith('/ln')} />
-                            <MobileNavItem icon={Library} label="Library" onClick={() => startTransition(() => navigate('/library'))} isActive={location.pathname.startsWith('/library')} />
+                            <MobileNavItem icon={Tv} label="Anime" onClick={() => switchTab('/')} isActive={location.pathname === '/' || location.pathname.startsWith('/anime')} />
+                            <MobileNavItem icon={BookOpen} label="Manga" onClick={() => switchTab('/manga')} isActive={location.pathname.startsWith('/manga')} />
+                            <MobileNavItem icon={BookText} label="LN" onClick={() => switchTab('/ln')} isActive={location.pathname.startsWith('/ln')} />
+                            <MobileNavItem icon={Library} label="Library" onClick={() => switchTab('/library')} isActive={location.pathname.startsWith('/library')} />
                         </div>
                     </nav>
                 </>

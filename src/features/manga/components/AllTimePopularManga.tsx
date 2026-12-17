@@ -1,3 +1,4 @@
+import { USES_LOCAL_SOURCES } from '../../../config/api';
 import React, { useState, useEffect } from 'react';
 import { mangaService } from '../../../services/mangaService';
 import type { Manga } from '../../../types/manga';
@@ -19,7 +20,9 @@ const AllTimePopularManga: React.FC<AllTimePopularMangaProps> = ({ onMangaClick 
         const fetchManga = async () => {
             try {
                 // Use getPopularManga for all-time popularity (POPULARITY_DESC)
-                const data = (await mangaService.getHomeSections()).popular;
+                const data = USES_LOCAL_SOURCES
+                    ? (await mangaService.getPopularManga()).data
+                    : (await mangaService.getHomeSections()).popular;
                 if (data) {
                     setMangaList(data.slice(0, 12));
                     setLoading(false);

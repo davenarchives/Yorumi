@@ -22,6 +22,14 @@ type NativeDownloadResult = {
 };
 
 type NativeDownloadStoragePlugin = {
+    catalog(options: {
+        store: string;
+        action: 'compare' | 'save' | 'read' | 'delete';
+        ids?: IDBValidKey[];
+        token?: string;
+        id?: string;
+        record?: object;
+    }): Promise<{ restore: string[]; backup: string[]; record?: { id: string } }>;
     download(options: {
         operationId: string;
         url: string;
@@ -45,6 +53,9 @@ type NativeDownloadStoragePlugin = {
 const NativeDownloadStorage = registerPlugin<NativeDownloadStoragePlugin>('NativeDownloadStorage');
 
 export const isAndroidDownloadStorageAvailable = () => getRuntimePlatform() === 'android';
+
+export const nativeCatalog = (options: Parameters<NativeDownloadStoragePlugin['catalog']>[0]) =>
+    NativeDownloadStorage.catalog(options);
 
 export const downloadToNativeStorage = async (
     options: Parameters<NativeDownloadStoragePlugin['download']>[0],

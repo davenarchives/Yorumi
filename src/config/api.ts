@@ -1,6 +1,7 @@
 import { getRuntimePlatform } from '../platform/runtime';
 
 const explicitApiBase = String(import.meta.env.VITE_API_URL || '').trim();
+export const HAS_CONFIGURED_API = Boolean(explicitApiBase);
 const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
 const origin = typeof window !== 'undefined' ? window.location.origin : '';
 const isLocalHost = hostname === 'localhost' || hostname === '127.0.0.1';

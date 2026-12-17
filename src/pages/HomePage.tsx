@@ -172,16 +172,13 @@ export default function HomePage() {
         });
     }, [anime.spotlightAnime, resolveRouteTarget]);
 
-    // Scroll to top on mount
-    useEffect(() => {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-    }, [anime.currentPage]);
-
     // Replace full-page loading with AnimeDashboard showing skeletons
     if (anime.loading && anime.currentPage === 1 && anime.topAnime.length === 0 && anime.spotlightAnime.length === 0 && anime.latestUpdates.length === 0 && anime.trendingAnime.length === 0) {
         return (
             <div className={`min-h-screen pb-20 ${isCatalogFilterView ? 'pt-24' : ''}`}>
                 <AnimeDashboard
+                    continueWatchingList={anime.continueWatchingList}
+                    onRemoveHistory={anime.removeFromHistory}
                     spotlightAnime={[]}
                     spotlightLoading={true}
                     latestUpdates={[]}

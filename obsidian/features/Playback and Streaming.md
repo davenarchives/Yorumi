@@ -15,6 +15,11 @@ source_paths:
 
 ## Frontend
 
+- The inline video timeline centers the seek thumb and rail inside a 20 px hit area. The paused Explore timeline sits above mobile navigation with space for both ends of its thumb.
+- The mobile episode sheet accepts downward pulls on its header or from a list starting at scroll position zero. Upward gestures and gestures beginning within a scrolled list keep native scrolling. Short pulls spring back.
+- Explore keeps its active trailer mounted across rotation. Fullscreen suppresses the tablet rail, its margin and mobile navigation. On phones the episode sheet and trailer share a safe-area-aware height calculation so the full trailer stays visible above the sheet. Android Back closes fullscreen or the sheet before navigating away.
+- Stream lookups discard cached promises across network transitions and retry unresolved playback. A working stream stays mounted.
+
 - Mobile anime playback opens a dedicated viewing surface with the title, season and episode information, and genre-matched related recommendations. Leaving the surface closes playback; mobile does not show an in-app mini player.
 - Mobile player controls include container-less icons, remaining-time countdown, a scrubber above the bottom controls in fullscreen (flush at the bottom inline), server selector, and a right-sliding landscape episodes drawer with thumbnails, progress checkmarks, and synopses.
 - Fullscreen zoom transitions support native screen orientation lock and CSS landscape rotation fallbacks (`.yorumi-player-rotated`) when device orientation lock is restricted.
@@ -24,7 +29,7 @@ source_paths:
 - `useStreams` resolves source/server choices and failover.
 - `src/features/player/components` contains the video element, HLS integration, custom controls, and subtitles. Episode navigation remains in the player controls; the watch page does not display adjacent episode backgrounds.
 
-- Explore preloads YouTube embeds on the active and adjacent cards with `vq=hd1080` parameters and commands `setPlaybackQuality('hd1080')` / `setPlaybackQuality('highres')` on player initialization and playback, ensuring trailers render in 1080p high definition where available. Adjacent players remain muted and playing to avoid pause-bezel flashes, and the background remains black until the active video plays or when the provider reports an error. Clicking toggles playback with the anime watch page's center pop animation and custom interaction overlay.
+- Explore keeps full controls on the active card and its neighbors. Other slides retain snap geometry and a title. Crossing the halfway point pauses the old player and activates an already loaded preview. Mobile waits 280 ms after the last scroll before committing a new card because WebView can emit scrollend at every snap during a fling. After playback starts one paused next embed may load unless Data Saver or a slow connection is reported. YouTube chooses adaptive quality.
 
 ## Backend/Desktop
 
@@ -49,7 +54,7 @@ source_paths:
 
 When playback fails, inspect: route identity → episode owner → mapping → provider episode → stream server → manifest rewrite → segment/subtitle requests → player loader.
 
-- Explore keeps adjacent embeds playing muted and shows trailer artwork until playback starts; the active embed is unmuted when allowed by the browser. YouTube controls and transient player overlays remain controlled by the provider.
+- Leaving the foreground and opening embedded details pause playback. YouTube controls and transient overlays remain provider-controlled. A mobile tab return within ten minutes restores the session and slide in memory. Explicit refresh creates a fresh feed.
 
 - Mobile fullscreen exit retains the fullscreen surface until portrait orientation returns, then refreshes the inline player bounds.
 

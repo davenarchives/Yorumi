@@ -4,10 +4,11 @@ import type { Episode, Anime } from '../../../../types/anime';
 import type { StreamLink } from '../../../../types/stream';
 import { getPreferredStreamServer, STREAM_SERVER_OPTIONS } from '../../../../hooks/useStreams';
 import { getDownloadEpisodeNumbers, getEpisodeWatchKey, getPlaybackEpisodeNumber } from '../../../../utils/episodeWatchKey';
-import { useDownloads } from '../../../../hooks/useDownloads';
+import { runDownloadWorkers } from '../../../../services/downloadWorkers';
+import { reserveEpisodes, useDownloads } from '../../../../hooks/useDownloads';
 import { useOnlineStatus } from '../../../../hooks/useOnlineStatus';
 import { downloadService } from '../../../../services/downloadService';
-import { cacheImage, getCachedImage, prefetchImages } from '../../../../services/offlineImageCache';
+import { cacheImage, getCachedImage } from '../../../../services/offlineImageCache';
 import { getStreamData } from '../../../../utils/streamUtils';
 import { USES_LOCAL_SOURCES } from '../../../../config/api';
 import { filterReleasedEpisodes } from '../../../../utils/animeAiring';
@@ -87,7 +88,24 @@ const formatEpisodeDuration = (epDuration?: string, animeDuration?: string, isMo
     return isMovie ? '110 min' : '24 min';
 };
 
-function EpisodeThumbnail({ src, fallback, priority = false }: { src?: string; fallback?: string; priority?: boolean }) {
+type ThumbnailProps = { src?: string; fallback?: string; priority?: boolean };
+
+function EpisodeThumbnail(props: ThumbnailProps) {
+    const slot = useRef<HTMLDivElement>(null);
+    const [visible, setVisible] = useState(() => Boolean(props.priority) || !window.IntersectionObserver);
+    useEffect(() => {
+        if (visible || !slot.current) return;
+        const observer = new IntersectionObserver(([entry]) => {
+            if (entry.isIntersecting) setVisible(true);
+        }, { rootMargin: '180px' });
+        observer.observe(slot.current);
+        return () => observer.disconnect();
+    }, [visible]);
+    if (!visible) return <div ref={slot} className="h-full w-full bg-[#0d0d0d]" />;
+    return <VisibleThumbnail {...props} />;
+}
+
+function VisibleThumbnail({ src, fallback, priority = false }: ThumbnailProps) {
     const isOnline = useOnlineStatus();
     const [failed, setFailed] = useState(false);
     const [useFallback, setUseFallback] = useState(false);
@@ -452,10 +470,15 @@ export default function DetailsEpisodeGrid({
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, [seasonMenuOpen]);
 
+    const reserve = useCallback((episodes: NormalizedEpisode[]) => reserveEpisodes(
+        animeId, animeTitle || 'Anime', animeImage || fallbackCoverImage || '',
+        (animeId ? episodes : []).map(ep => ({ number: getPlaybackEpisodeNumber(ep) || Number(ep.episodeNumber || 1), title: ep.title })),
+    ), [animeId, animeTitle, animeImage, fallbackCoverImage]);
+
     const handleDownloadEpisode = useCallback(
-        async (ep: NormalizedEpisode) => {
+        async (ep: NormalizedEpisode, reservation = reserve([ep])) => {
             const epNum = getPlaybackEpisodeNumber(ep) || Number(ep.episodeNumber || 1);
-            if (!animeId || !epNum) return;
+            if (!animeId || !epNum || !reservation(epNum, 'check')) return;
 
             setDownloadErrors((prev) => {
                 const next = new Map(prev);
@@ -528,6 +551,7 @@ export default function DetailsEpisodeGrid({
                     airDate: ep.airDate || undefined,
                 });
 
+                if (!reservation(epNum, 'claim')) return;
                 let lastError: unknown = null;
                 let succeeded = false;
                 for (const candidate of candidates.slice(0, 4)) {
@@ -560,6 +584,7 @@ export default function DetailsEpisodeGrid({
             } catch (err) {
                 console.error(`Failed to download episode ${epNum}:`, err);
                 const message = err instanceof Error ? err.message : 'Download failed';
+                reservation(epNum, 'fail', message);
                 setDownloadErrors((prev) => new Map(prev).set(epNum, message));
                 window.setTimeout(() => {
                     setDownloadErrors((prev) => {
@@ -577,24 +602,13 @@ export default function DetailsEpisodeGrid({
                 });
             }
         },
-        [animeId, animeTitle, animeImage, fallbackCoverImage, scraperSession, anilistId, malId, altTitles, startDownload]
+        [animeId, animeTitle, animeImage, fallbackCoverImage, scraperSession, anilistId, malId, altTitles, startDownload, reserve]
     );
 
     const releasedEpisodes = useMemo(
         () => filterReleasedEpisodes(episodes),
         [episodes]
     );
-
-    // Prefetch all episode thumbnails into offline cache while online so offline viewing never falls back
-    useEffect(() => {
-        if (typeof navigator === 'undefined' || !navigator.onLine) return;
-        const thumbUrls = releasedEpisodes
-            .map((ep) => ep.thumbnail || ep.snapshot)
-            .filter((u): u is string => Boolean(u));
-        if (thumbUrls.length > 0) {
-            void prefetchImages(thumbUrls);
-        }
-    }, [releasedEpisodes]);
 
     const watchedCount = useMemo(() => {
         return releasedEpisodes.reduce((acc, ep) => {
@@ -617,24 +631,10 @@ export default function DetailsEpisodeGrid({
         });
 
         const episodesToDownload = selectItemsForBatchDownload(unwatchedUndownloaded, mode);
-        if (episodesToDownload.length === 0) return;
+        if (!animeId || episodesToDownload.length === 0) return;
 
-        const epNums = episodesToDownload
-            .map((ep) => getPlaybackEpisodeNumber(ep) || Number(ep.episodeNumber || 1))
-            .filter(Boolean);
-
-        setResolvingEpisodes((prev) => {
-            const next = new Set(prev);
-            epNums.forEach((n) => next.add(n));
-            return next;
-        });
-
-        const concurrency = 2;
-        for (let i = 0; i < episodesToDownload.length; i += concurrency) {
-            await Promise.allSettled(
-                episodesToDownload.slice(i, i + concurrency).map((ep) => handleDownloadEpisode(ep))
-            );
-        }
+        const reservation = reserve(episodesToDownload);
+        await runDownloadWorkers(episodesToDownload, 2, ep => handleDownloadEpisode(ep, reservation));
     }, [
         releasedEpisodes,
         watchedEpisodes,
@@ -645,6 +645,7 @@ export default function DetailsEpisodeGrid({
         getDownloadProgress,
         resolvingEpisodes,
         handleDownloadEpisode,
+        reserve,
     ]);
 
     const handleOpenFolder = useCallback(() => {

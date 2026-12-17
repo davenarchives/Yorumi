@@ -318,6 +318,7 @@ const SpotlightHero: React.FC<SpotlightHeroProps> = ({
                                         draggable={false}
                                         decoding="async"
                                         loading="eager"
+                                        fetchPriority={index === selectedIndex ? 'high' : 'low'}
                                         className="h-full w-full object-cover object-top md:object-center select-none pointer-events-none"
                                     />
                                 )}

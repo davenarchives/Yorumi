@@ -1,3 +1,4 @@
+import CatalogBackButton from '../components/ui/CatalogBackButton';
 import { useEffect, useState } from 'react';
 import { useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -111,6 +112,7 @@ function StudioCatalogue({ name, logo, sort, onSortChange }: { name: string; log
 
     return (
         <div className="min-h-screen pb-20 relative bg-[#08090d]">
+            <CatalogBackButton />
             {(mobileBackdrop || backdrop) && <div className="md:hidden absolute inset-x-0 top-0 h-[520px] bg-cover bg-top" style={{ backgroundImage: `url(${mobileBackdrop || backdrop})` }} />}
             {backdrop && <div className="hidden md:block absolute inset-x-0 top-0 h-[520px] bg-cover bg-center" style={{ backgroundImage: `url(${backdrop})` }} />}
             <div className="absolute inset-x-0 top-0 h-[525px] bg-gradient-to-t from-[#08090d] via-[#08090d]/65 to-[#08090d]/30" />

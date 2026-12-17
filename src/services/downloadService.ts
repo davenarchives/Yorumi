@@ -3,7 +3,8 @@ import type { SubtitleTrack, StreamLink } from '../types/stream';
 import { API_BASE, API_ORIGIN, USES_LOCAL_SOURCES } from '../config/api';
 import { getText } from '../platform/nativeHttp';
 import { convertSubtitleTextToVtt, normalizeSubtitleTracks } from '../utils/subtitles';
-import { cacheImage, getCachedImage, prefetchImages } from './offlineImageCache';
+import { createDownloadIndex, downloadCovers } from './downloadIndex';
+import { cacheImage, prefetchImages } from './offlineImageCache';
 import {
     cancelNativeDownload,
     deleteNativeDownload,
@@ -26,6 +27,7 @@ export interface DownloadedEpisode {
     fileSize?: number; // Size in bytes
     downloadedAt: number;
     videoBlob?: Blob;
+    playable?: boolean; // Computed on lightweight library rows only
     filePath?: string;
     subtitles?: SubtitleTrack[];
     isHls?: boolean;
@@ -40,6 +42,7 @@ export interface OfflineHlsSegment {
 }
 
 export interface ActiveDownloadProgress {
+    cover?: string;
     animeId: string;
     animeTitle?: string;
     episodeNumber: number;
@@ -361,7 +364,7 @@ async function persistSubtitleTracks(subtitles?: SubtitleTrack[], referer?: stri
             }
             if (!text.trim()) {
                 try {
-                    const response = await fetch(getFetchableUrl(subtitle.url));
+                    const response = await fetch(getFetchableUrl(subtitle.url), { signal: AbortSignal.timeout(8000) });
                     if (response.ok) {
                         text = await response.text();
                     }
@@ -374,7 +377,7 @@ async function persistSubtitleTracks(subtitles?: SubtitleTrack[], referer?: stri
                     const isWindows = typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent);
                     const origin = isWindows ? 'http://yorumi-media.localhost' : 'yorumi-media://localhost';
                     const proxied = `${origin}/stream?url=${encodeURIComponent(targetSubUrl)}${targetReferer ? `&referer=${encodeURIComponent(targetReferer)}` : ''}`;
-                    const response = await fetch(proxied);
+                    const response = await fetch(proxied, { signal: AbortSignal.timeout(8000) });
                     if (response.ok) {
                         text = await response.text();
                     }
@@ -443,26 +446,16 @@ function createOfflineHlsPlaylist(
     return lines.join('\n');
 }
 
-async function purgeLegacyAndroidHlsDownloads(items: DownloadedEpisode[]): Promise<DownloadedEpisode[]> {
-    if (!isAndroidDownloadStorageAvailable()) return items;
-    const staleItems = items.filter((item) => item.filePath && item.isHls && !item.hlsSegments?.length);
-    if (!staleItems.length) return items;
-
-    await Promise.all(staleItems.map((item) => deleteNativeDownload(item.filePath).catch((error) => {
-        console.warn('Failed to remove an incompatible Android HLS download:', error);
-    })));
-
-    const db = await getDB();
-    await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        const store = tx.objectStore(STORE_NAME);
-        staleItems.forEach((item) => store.delete(item.id));
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error);
-    });
-    return items.filter((item) => !staleItems.some((stale) => stale.id === item.id));
-}
+const episodes = createDownloadIndex<DownloadedEpisode>(getDB, STORE_NAME, item => ({
+    ...item,
+    videoBlob: undefined,
+    subtitles: undefined,
+    hlsSegments: undefined,
+    // A legacy MP4 may still carry the old HLS flag. Never delete media during discovery.
+    isHls: item.filePath?.toLowerCase().endsWith('.mp4') ? false : item.isHls,
+    playable: hasUsableDownloadedMedia(item) && !(isAndroidDownloadStorageAvailable() &&
+        item.filePath && item.isHls && !item.hlsSegments?.length && !item.filePath.toLowerCase().endsWith('.mp4')),
+}));
 
 function getFetchableUrl(rawUrl: string): string {
     if (!rawUrl) return '';
@@ -654,64 +647,47 @@ export const downloadService = {
         return `${slug}-e${episodeNumber}`;
     },
 
-    async getDownloads(): Promise<DownloadedEpisode[]> {
+    async listDownloads(): Promise<DownloadedEpisode[]> {
         let items: DownloadedEpisode[] = [];
 
         if (isTauri()) {
             try {
                 const local = await tauriBridge.getLocalDownloads();
-                items = (local || [])
-                    .filter((item) => hasUsableDownloadedMedia(item))
-                    .map((item) => {
-                        if (item.subtitles && item.subtitles.length > 0) return item;
-                        const savedSubs =
-                            getOfflineSubtitlesForKey(item.id)
-                            || getOfflineSubtitlesForKey(`${item.animeId}_ep_${item.episodeNumber}`);
-                        return savedSubs?.length ? { ...item, subtitles: savedSubs } : item;
-                    });
+                items = (local || []).filter(hasUsableDownloadedMedia);
             } catch (error) {
                 console.error('Failed to get Tauri downloads:', error);
             }
         }
 
         try {
-            const db = await getDB();
-            const storedItems = await new Promise<DownloadedEpisode[]>((resolve, reject) => {
-                const tx = db.transaction(STORE_NAME, 'readonly');
-                const store = tx.objectStore(STORE_NAME);
-                const req = store.getAll();
-                req.onsuccess = () => resolve((req.result || []) as DownloadedEpisode[]);
-                req.onerror = () => reject(req.error);
-            });
-            const idbItems = await purgeLegacyAndroidHlsDownloads(storedItems);
-            if (idbItems.length > 0) {
-                const existingIds = new Set(items.map((i) => i.id));
-                idbItems.forEach((item) => {
-                    if (!existingIds.has(item.id) && hasUsableDownloadedMedia(item)) {
-                        items.push(item);
-                    }
-                });
+            const existingIds = new Set(items.map(item => item.id));
+            for (const item of await episodes.list()) {
+                if (item.playable && !existingIds.has(item.id)) items.push(item);
             }
         } catch (error) {
-            console.error('Failed to get IndexedDB downloads:', error);
+            if (!items.length) throw error;
+            console.warn('Could not load additional browser downloads', error);
         }
 
         items.sort((a, b) => b.downloadedAt - a.downloadedAt);
+        return items;
+    },
 
-        // Preload/cache offline posters in background when online
-        if (typeof navigator !== 'undefined' && navigator.onLine) {
-            prefetchImages(items.map((i) => i.animeImage)).catch(() => undefined);
+    async getDownloads(): Promise<DownloadedEpisode[]> {
+        const items = await this.listDownloads();
+        const covers = await downloadCovers(items.map(item => item.animeImage));
+        return items.map(item => ({ ...item, animeImage: covers.get(item.animeImage) || item.animeImage }));
+    },
+
+    async loadMedia(item: DownloadedEpisode): Promise<DownloadedEpisode | null> {
+        if (item.playable === undefined) {
+            if (item.subtitles?.length || !isTauri()) return item;
+            const subtitles = getOfflineSubtitlesForKey(item.id)
+                || getOfflineSubtitlesForKey(`${item.animeId}_ep_${item.episodeNumber}`);
+            return { ...item, subtitles };
         }
-
-        // Return items with cached offline poster URLs when available
-        const withCachedImages = await Promise.all(
-            items.map(async (item) => {
-                const cached = await getCachedImage(item.animeImage).catch(() => null);
-                return cached ? { ...item, animeImage: cached } : item;
-            })
-        );
-
-        return withCachedImages;
+        const record = await episodes.get(item.id);
+        return record ? { ...record, isHls: item.isHls } : null;
     },
 
     async getDownload(
@@ -746,7 +722,7 @@ export const downloadService = {
         }
 
         try {
-            const downloads = await this.getDownloads();
+            const downloads = await this.listDownloads();
             if (!downloads || downloads.length === 0) return null;
 
             const epNums = [episodeNumber, ...(alternateEpNumbers || [])]
@@ -762,7 +738,7 @@ export const downloadService = {
             const direct = downloads.find(
                 (d) => d.id === key || d.id === legacyKey || d.id === legacySlugKey || (epNums.includes(Number(d.episodeNumber)) && String(d.animeId).trim().toLowerCase() === targetId)
             );
-            if (direct) return direct;
+            if (direct) return await this.loadMedia(direct);
 
             // 2. Strict ID, Anilist ID, or Clean Title match + Ep match
             const match = downloads.find((d) => {
@@ -777,7 +753,7 @@ export const downloadService = {
                 return idMatch || anilistMatch || titleMatch;
             });
 
-            return match || null;
+            return match ? await this.loadMedia(match) : null;
         } catch (error) {
             console.error('Failed to get download:', error);
             return null;
@@ -931,14 +907,7 @@ export const downloadService = {
     },
 
     async saveDownload(episode: DownloadedEpisode): Promise<void> {
-        const db = await getDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE_NAME, 'readwrite');
-            const store = tx.objectStore(STORE_NAME);
-            const req = store.put(episode);
-            req.onsuccess = () => resolve();
-            req.onerror = () => reject(req.error);
-        });
+        await episodes.save(episode);
     },
 
     async deleteDownload(animeId: string, episodeNumber: number, title?: string, anilistId?: number | string): Promise<boolean> {
@@ -955,18 +924,12 @@ export const downloadService = {
         }
 
         try {
-            const db = await getDB();
             const target = await this.getDownload(animeId, episodeNumber, title, anilistId);
             const keyToDelete = target ? target.id : this.getEpisodeKey(animeId, episodeNumber);
             if (target?.filePath) await deleteNativeDownload(target.filePath);
 
-            return new Promise((resolve, reject) => {
-                const tx = db.transaction(STORE_NAME, 'readwrite');
-                const store = tx.objectStore(STORE_NAME);
-                const req = store.delete(keyToDelete);
-                req.onsuccess = () => resolve(true);
-                req.onerror = () => reject(req.error);
-            });
+            await episodes.remove(keyToDelete);
+            return true;
         } catch (error) {
             console.error('Failed to delete download:', error);
             return false;
@@ -1010,7 +973,10 @@ export const downloadService = {
         }
 
         const nativeTarget = unwrapNativeStreamTarget(params.streamUrl, params.referer);
-        const offlineSubtitles = await persistSubtitleTracks(params.subtitles, nativeTarget.referer);
+        // On Android the subtitle fetch can overlap the video transfer. Capture
+        // failures in the helper and only persist finished tracks with the file.
+        const subtitleRequest = persistSubtitleTracks(params.subtitles, nativeTarget.referer);
+        const offlineSubtitles = isAndroidDownloadStorageAvailable() && !isTauri() ? undefined : await subtitleRequest;
         const downloadableParams = { ...params, subtitles: offlineSubtitles };
 
         if (isTauri()) {
@@ -1166,7 +1132,7 @@ export const downloadService = {
                     fileSize: nativeResult.fileSize,
                     downloadedAt: Date.now(),
                     filePath: nativeResult.filePath,
-                    subtitles: offlineSubtitles,
+                    subtitles: await subtitleRequest,
                     isHls: Boolean(nativeResult.isHls),
                     duration: nativeResult.duration,
                     hlsSegments: nativeResult.hlsSegments,

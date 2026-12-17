@@ -1,3 +1,4 @@
+import DeferredSection from '../components/ui/DeferredSection';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import LNSpotlight from '../features/ln/components/LNSpotlight';
@@ -32,16 +33,24 @@ export default function LNPage() {
                 <PopularKoreanNovels onLNClick={handleLNClick} />
 
                 {/* Popular Chinese Web Novels */}
-                <PopularChineseNovels onLNClick={handleLNClick} />
+                <DeferredSection name="PopularChineseNovels">
+                    <PopularChineseNovels onLNClick={handleLNClick} />
+                </DeferredSection>
 
                 {/* Latest LN Updates */}
-                <LatestLNUpdates onLNClick={handleLNClick} />
+                <DeferredSection name="LatestLNUpdates">
+                    <LatestLNUpdates onLNClick={handleLNClick} />
+                </DeferredSection>
 
                 {/* All Time Popular Light Novels */}
-                <AllTimePopularLN onLNClick={handleLNClick} />
+                <DeferredSection name="AllTimePopularLN">
+                    <AllTimePopularLN onLNClick={handleLNClick} />
+                </DeferredSection>
 
                 {/* Top 100 Light Novels */}
-                <Top100LN onLNClick={handleLNClick} />
+                <DeferredSection name="Top100LN">
+                    <Top100LN onLNClick={handleLNClick} />
+                </DeferredSection>
             </div>
         </div>
     );

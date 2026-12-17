@@ -15,7 +15,7 @@ source_paths:
 
 ## Architecture
 
-- The manga spotlight displays the high-resolution widescreen background cover banner matching desktop presentation.
+- On mobile the spotlight shows a portrait cover. Metadata enrichment follows the selected title. Opening details shows seed data and starts chapter matching. Local home rows request their own cached lists and overlapping MangaKatana chapter and detail reads share a request.
 - The manga home uses the anime-style full-height reading spotlight and section headers with landscape cards matching the anime card presentation and chapter badges for titles not marked finished. The spotlight displays a three-cover carousel on desktop, softly blurred full-screen banner or cover artwork, purple controls, a rating, and a synopsis limited to four lines. For unrated MangaKatana entries, the active spotlight looks up an exact title match on AniList; the shared anime metadata row shows the score when available and a format chip.
 
 - AniList supplies catalog/discovery metadata. Spotlight and details show one primary story author, with a source-credit fallback when roles are unavailable.

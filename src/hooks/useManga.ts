@@ -764,7 +764,9 @@ export function useManga() {
     const zoomIn = () => setZoomLevel(prev => Math.min(prev + 10, 100));
     const zoomOut = () => setZoomLevel(prev => Math.max(prev - 10, 30));
 
+    const mangaRequest = useRef(0);
     const fetchMangaDetails = useCallback(async (id: string | number, initialManga?: Manga | null) => {
+        const request = ++mangaRequest.current;
         setMangaLoading(true);
         setMangaChaptersLoading(true);
         setMangaChapters([]);
@@ -773,14 +775,10 @@ export function useManga() {
 
         try {
             const cachedDetails = mangaService.peekUnifiedMangaDetails(id);
-            const seedManga = cachedDetails?.mal_id
-                ? cachedDetails
-                : initialManga?.mal_id
-                    ? initialManga
-                    : null;
-
-            if (seedManga?.mal_id) {
+            const seedManga = cachedDetails?.title ? cachedDetails : initialManga ?? null;
+            if (seedManga) {
                 setSelectedManga(seedManga);
+                setMangaLoading(false);
 
                 const seedChapters = getResolvedChapters(seedManga);
                 if (seedChapters.length > 0) {
@@ -794,10 +792,20 @@ export function useManga() {
 
             
 
-            const data = await mangaService.getUnifiedMangaDetails(id, seedManga);
-            if (!data || !data.mal_id) {
+            const unified = mangaService.getUnifiedMangaDetails(id, seedManga);
+            if (USES_LOCAL_SOURCES && !cachedDetails && /^\d+$/.test(String(id))) {
+                // Share the unified request's AniList lookup while chapter matching continues.
+                void mangaService.getMangaDetails(id).then(({ data }) => {
+                    if (data && mangaRequest.current === request) {
+                        setSelectedManga({ ...seedManga, ...data });
+                        setMangaLoading(false);
+                    }
+                }).catch(() => undefined);
+            }
+            const data = await unified;
+            if (request !== mangaRequest.current) return;
+            if (!data?.title) {
                 console.error('Manga details not found for ID:', id);
-                setSelectedManga(null);
                 return;
             }
 
@@ -867,6 +875,7 @@ export function useManga() {
                         setMangaChapters(mangaChaptersCache.current.get(scraperId)!);
                     } else {
                         const chaptersData = await mangaService.getChapters(scraperId);
+                        if (request !== mangaRequest.current) return;
                         if (chaptersData?.chapters) {
                             mangaChaptersCache.current.set(scraperId, chaptersData.chapters);
                             setMangaChapters(chaptersData.chapters);
@@ -875,7 +884,7 @@ export function useManga() {
                 } catch (chapErr) {
                     console.error('Failed to fetch chapters for scraper ID:', chapErr);
                 } finally {
-                    setMangaChaptersLoading(false);
+                    if (request === mangaRequest.current) setMangaChaptersLoading(false);
                 }
                 return;
             }
@@ -886,8 +895,10 @@ export function useManga() {
         } catch (err) {
             console.error('Failed to fetch manga details', err);
         } finally {
-            setMangaLoading(false);
-            setMangaChaptersLoading(false);
+            if (request === mangaRequest.current) {
+                setMangaLoading(false);
+                setMangaChaptersLoading(false);
+            }
         }
     }, [handleMangaClick]); // Depend on handleMangaClick
 

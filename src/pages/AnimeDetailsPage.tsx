@@ -1,3 +1,4 @@
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useAnime } from '../hooks/useAnime';
@@ -83,7 +84,7 @@ const buildInstantEpisodes = (
         metaEpisodesCount,
         Number.isFinite(latestEpisode) ? latestEpisode : 0,
         airingCap ? latestEpisode : (Number.isFinite(totalEpisodes) ? totalEpisodes : 0)
-    );
+    ) || anime.resumeEpisodeNumber || 0;
     // If a maxEpisodes cap is provided (e.g. current season's episode count), respect it
     // to prevent placeholder episodes from bleeding across multi-season shows during async TMDB resolution.
     const expectedCount = Math.min(
@@ -533,6 +534,8 @@ function AnimeDetailsPageContent({
     const { selectedAnime, episodes, episodesAnimeKey, epLoading, episodesResolved, episodesBackgroundLoading, detailsLoading, error, watchedEpisodes, toggleEpisodeComplete } = animeHook;
     const { downloads } = useDownloads();
     const handleAnimeClickRef = useRef(animeHook.handleAnimeClick);
+    const online = useOnlineStatus();
+    const wasOnline = useRef(online);
     const loadedDetailsRouteRef = useRef<string | null>(null);
     const breadcrumbParent = typeof location.state?.breadcrumbParent === 'string'
         ? location.state.breadcrumbParent
@@ -598,8 +601,12 @@ function AnimeDetailsPageContent({
     // We need to sync the URL ID with the hook's selectedAnime
     useEffect(() => {
         if (deferFetch) return;
+        const reconnected = online && !wasOnline.current;
+        wasOnline.current = online;
+        if (reconnected && !searchParams.has('ep')) loadedDetailsRouteRef.current = null;
+        if (!online && loadedDetailsRouteRef.current === id) return;
         // Scroll to top on mount unless explicitly prevented (e.g. season navigation or expanding mini player)
-        if (!isEmbedded && !location.state?.preventScrollTop) {
+        if (!reconnected && !isEmbedded && !location.state?.preventScrollTop) {
             window.scrollTo({ top: 0, behavior: 'auto' });
         } else if (!isEmbedded && searchParams.get('ep')) {
             scrollToPlayer();
@@ -722,7 +729,7 @@ function AnimeDetailsPageContent({
         } else {
             navigate('/', { replace: true });
         }
-    }, [deferFetch, embeddedAnime, id, isEmbedded, location.state, navigate, searchParams]);
+    }, [deferFetch, embeddedAnime, id, isEmbedded, location.state, navigate, online, searchParams]);
 
     const { isInWatchList, addToWatchList, removeFromWatchList } = useWatchList();
     const { isFavorite, addFavorite, removeFavorite } = useFavoriteAnime();
@@ -1430,7 +1437,7 @@ function AnimeDetailsPageContent({
     }, [downloads, targetRouteStr, currentRouteRef?.id, lookupTitle, location.state?.downloadId]);
 
     const isFromDownloads = Boolean(location.state?.fromDownloads);
-    const hasOfflineDownloads = (!navigator.onLine || isFromDownloads) && matchingDownloads.length > 0;
+    const hasOfflineDownloads = (!online || isFromDownloads) && matchingDownloads.length > 0;
 
     const offlineSavedMeta = useMemo(() => {
         const first = matchingDownloads[0];
@@ -2052,7 +2059,7 @@ function AnimeDetailsPageContent({
 
 // matchingDownloads and isFromDownloads defined above
 
-    if ((!navigator.onLine || isFromDownloads) && matchingDownloads.length > 0) {
+    if ((!online || isFromDownloads) && matchingDownloads.length > 0) {
         const downloadedEpisodeSet = new Set(matchingDownloads.map((d) => Number(d.episodeNumber)));
         
         const filtered = visibleEpisodes.filter((ep) => {

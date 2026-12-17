@@ -93,8 +93,9 @@ const DOC_SECTIONS: DocSection[] = [
     anchorId: 'sec-changelogs',
     label: 'Changelogs',
     title: 'Changelogs',
-    lede: 'Track Yorumi releases, new features, and fixes across desktop and Android.',
+    lede: 'Track Yorumi releases, new features, and fixes across desktop, Android and iOS.',
     subsections: [
+      { id: 'release-v5-0-9', label: 'v5.0.9' },
       { id: 'release-v5-0-8', label: 'v5.0.8' },
       { id: 'release-v5-0-7', label: 'v5.0.7' },
       { id: 'release-v5-0-6', label: 'v5.0.6' },
@@ -109,6 +110,25 @@ const DOC_SECTIONS: DocSection[] = [
 ];
 
 const CHANGELOG_ENTRIES = [
+  {
+    id: 'release-v5-0-9',
+    version: 'v5.0.9',
+    date: 'December 17, 2026',
+    summary: 'Faster mobile navigation, more reliable light novel chapters, smoother Explore controls and better recovery for offline libraries.',
+    highlights: [
+      { title: "Light novel chapters", body: "The details page shows saved and downloaded chapters while it checks for updates. The app connects directly to the new AllNovelFull address, reuses the page that identified the book, and lets either provider return a match without waiting for the other. If neither returns chapters, tap Retry chapters." },
+      { title: "Continue Watching and details", body: "Saved shows appear while the anime catalog loads. Episode numbers from watch history can appear before fresh metadata arrives. Anime, manga and novel details show available artwork and text while episode and chapter requests run. Standalone mobile builds skip unavailable backend requests." },
+      { title: "Navigation and artwork", body: "Mobile tabs remember where you scrolled. The account drawer opens with a shorter animation. Offscreen home rows and episode artwork load later, and overlapping requests for the same source or thumbnail share the result." },
+      { title: "Explore previews", body: "Returning within ten minutes resumes your feed. Trailers pause offscreen and the app waits for a swipe to settle before creating a new player. On unrestricted connections it can prepare one paused preview after playback starts." },
+      { title: "Explore controls", body: "Swipe left for anime details. Tap Eps to lift the full trailer above the episode list. Pull down from the top of the list to dismiss it. Fullscreen keeps the sidebar hidden in landscape. Android Back closes the open overlay first." },
+      { title: "Download queue and Library", body: "Finishing an episode or chapter adds its series to your Library. Queue entries show the cover, full series name, format, episode or chapter and status. Failed items keep their labels and retrying a transfer no longer lets an old timer remove it." },
+      { title: "Large downloads and updates", body: "Large anime, manga and manhwa collections load media on demand. Light novel lists avoid reading every chapter body. Android keeps a separate index of completed downloads for in-place updates and preserves older videos during discovery. Uninstalling or clearing app data can still remove downloads." },
+      { title: "Transfer reliability", body: "Concurrent Android downloads can share a newly created folder. Progress updates are less frequent and manga pages retry temporary errors while keeping their original order." },
+      { title: "Connection changes", body: "Brief Wi-Fi or mobile data interruptions no longer immediately send you to the offline Library. The app ignores outdated connection checks, limits how long mobile requests can wait and retries interrupted playback lookups." },
+      { title: "Search and seasons", body: "Catalog and Library search recognize lowercase titles, initials, punctuation variations and more alternate names. The seasonal anime row and its Browse link roll forward in March, June, September and December. December shows the following winter." },
+      { title: "Browse and playback", body: "Swipe the Newest, Popular and Top rated pills while See all and the arrows stay in place. Studio, Browse and Top 100 have back buttons. Mobile rank badges and the seek handle fit inside their controls, and the paused Explore timeline sits above navigation." },
+    ],
+  },
   {
     id: 'release-v5-0-8',
     version: 'v5.0.8',
@@ -622,7 +642,7 @@ export const DocumentationGuide: React.FC<DocumentationGuideProps> = ({ activeTa
               Changelogs
             </h2>
             <p className="text-base text-yorumi-muted leading-relaxed">
-              Track Yorumi releases, new features, and fixes across desktop and Android.
+              Track Yorumi releases, new features, and fixes across desktop, Android and iOS.
             </p>
           </div>
 

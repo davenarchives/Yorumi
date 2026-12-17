@@ -2,7 +2,9 @@
 import type { LNChapter, LNChapterContent } from '../types/ln';
 import { lnService } from './lnService';
 import { supportsReadingExports, exportNovelChapter, deleteReadingExport } from '../platform/tauri/readingExports';
-import { cacheImage, getCachedImage, prefetchImages } from './offlineImageCache';
+import { createDownloadIndex, downloadCovers } from './downloadIndex';
+import { retryTransfer } from './downloadWorkers';
+import { cacheImage } from './offlineImageCache';
 import { deleteNativeDownload, isAndroidDownloadStorageAvailable, writeTextToNativeStorage } from '../platform/nativeDownloadStorage';
 
 export interface DownloadedLNChapter {
@@ -27,7 +29,8 @@ export interface ActiveLNDownloadProgress {
     chapterId: string;
     chapterTitle: string;
     progress: number; // 0 to 100
-    status: 'downloading' | 'completed' | 'error';
+    cover?: string;
+    status: 'queued' | 'downloading' | 'completed' | 'error';
     error?: string;
 }
 
@@ -64,6 +67,9 @@ function getDB(): Promise<IDBDatabase> {
     return dbPromise;
 }
 
+// Keep chapter HTML on disk. The Android manga catalog shares this store name.
+const chapters = createDownloadIndex<DownloadedLNChapter>(getDB, STORE_NAME, item => ({ ...item, content: '' }), false);
+
 export const lnDownloadService = {
     getChapterKey(novelId: string | number, chapterId: string | number): string {
         const n = String(novelId || '').trim();
@@ -72,32 +78,9 @@ export const lnDownloadService = {
     },
 
     async getDownloads(): Promise<DownloadedLNChapter[]> {
-        try {
-            const db = await getDB();
-            const items = await new Promise<DownloadedLNChapter[]>((resolve, reject) => {
-                const tx = db.transaction(STORE_NAME, 'readonly');
-                const store = tx.objectStore(STORE_NAME);
-                const req = store.getAll();
-                req.onsuccess = () => resolve((req.result as DownloadedLNChapter[]) || []);
-                req.onerror = () => reject(req.error);
-            });
-
-            if (typeof navigator !== 'undefined' && navigator.onLine) {
-                prefetchImages(items.map((i) => i.novelImage)).catch(() => undefined);
-            }
-
-            return Promise.all(
-                items.map(async (item) => {
-                    const cachedImage = await getCachedImage(item.novelImage).catch(() => null);
-                    return {
-                        ...item,
-                        novelImage: cachedImage || item.novelImage,
-                    };
-                })
-            );
-        } catch {
-            return [];
-        }
+        const items = await chapters.list();
+        const covers = await downloadCovers(items.map(item => item.novelImage));
+        return items.map(item => ({ ...item, novelImage: covers.get(item.novelImage) || item.novelImage }));
     },
 
     async getChapter(
@@ -120,14 +103,14 @@ export const lnDownloadService = {
             // OR by matching BOTH novel identity (novelId/title) AND chapterId.
             // Never match bare chapterId (e.g. "1" or "chapter-1") across different novels!
             if (!chapter) {
-                const all = await this.getDownloads();
+                const all = await chapters.list();
                 const strChId = String(chapterId || '').trim();
                 const strNovelId = String(novelId || '').trim().toLowerCase();
                 const isGloballyUniqueChId = /^https?:\/\//i.test(strChId) || (strChId.includes('/') && strChId.length > 12);
                 const normTitle = (v?: string) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
                 const targetTitle = normTitle(novelTitle);
 
-                chapter = all.find((c) => {
+                const match = all.find((c) => {
                     const chMatches = strChId && (String(c.chapterId).trim() === strChId || c.id.endsWith(`_ch_${strChId}`));
                     if (!chMatches) return false;
                     if (isGloballyUniqueChId) return true;
@@ -135,6 +118,7 @@ export const lnDownloadService = {
                     const titleMatches = Boolean(targetTitle && normTitle(c.novelTitle) === targetTitle);
                     return idMatches || titleMatches;
                 });
+                if (match) chapter = await chapters.get(match.id);
             }
 
             return chapter;
@@ -154,6 +138,7 @@ export const lnDownloadService = {
             novelTitle: string;
             novelImage: string;
             chapter: LNChapter;
+            signal?: AbortSignal;
         },
         onProgress?: (progress: ActiveLNDownloadProgress) => void
     ): Promise<DownloadedLNChapter> {
@@ -172,10 +157,12 @@ export const lnDownloadService = {
         });
 
         // 1. Fetch chapter text content
-        const data: LNChapterContent | null = await lnService.getChapterContent(params.chapter.id);
-        if (!data || !data.content) {
-            throw new Error('Failed to retrieve chapter content');
-        }
+        const data = await retryTransfer(async (): Promise<LNChapterContent> => {
+            const result = await lnService.getChapterContent(params.chapter.id);
+            if (!result?.content?.trim()) throw new Error('Failed to retrieve chapter content');
+            return result;
+        }, params.signal);
+        params.signal?.throwIfAborted();
 
         onProgress?.({
             novelId: String(params.novelId),
@@ -213,14 +200,8 @@ export const lnDownloadService = {
             filePath: nativeFile?.filePath,
         };
 
-        const db = await getDB();
-        await new Promise<void>((resolve, reject) => {
-            const tx = db.transaction(STORE_NAME, 'readwrite');
-            const store = tx.objectStore(STORE_NAME);
-            const req = store.put(chapterRecord);
-            req.onsuccess = () => resolve();
-            req.onerror = () => reject(req.error);
-        });
+        params.signal?.throwIfAborted();
+        await chapters.save(chapterRecord);
 
         if (supportsReadingExports()) {
             await this.exportChapter(chapterRecord);
@@ -250,13 +231,15 @@ export const lnDownloadService = {
         if (!supportsReadingExports()) return;
         for (const chapter of await this.getDownloads()) {
             if (localStorage.getItem(`yorumi_novel_export_${chapter.id}`)) continue;
-            try { await this.exportChapter(chapter); } catch (error) { console.warn('Unable to export existing novel chapter:', error); }
+            try {
+                const full = await chapters.get(chapter.id);
+                if (full) await this.exportChapter(full);
+            } catch (error) { console.warn('Unable to export existing novel chapter:', error); }
         }
     },
 
     async deleteDownload(novelId: string | number, chapterId: string | number): Promise<void> {
         try {
-            const db = await getDB();
             const key = this.getChapterKey(novelId, chapterId);
             const chapter = await this.getChapter(novelId, chapterId);
 
@@ -267,13 +250,7 @@ export const lnDownloadService = {
 
             if (chapter?.filePath) await deleteNativeDownload(chapter.filePath);
 
-            await new Promise<void>((resolve, reject) => {
-                const tx = db.transaction(STORE_NAME, 'readwrite');
-                const store = tx.objectStore(STORE_NAME);
-                const req = store.delete(key);
-                req.onsuccess = () => resolve();
-                req.onerror = () => reject(req.error);
-            });
+            await chapters.remove(chapter?.id || key);
 
             if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('yorumi-ln-downloads-updated'));

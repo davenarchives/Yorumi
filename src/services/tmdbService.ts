@@ -820,7 +820,8 @@ export const tmdbService = {
                 const sortedEps = [...seasonData.episodes].sort((a, b) => a.episode_number - b.episode_number);
                 for (const ep of sortedEps) {
                     if (ep.still_path) {
-                        map.set(absoluteCounter, buildTmdbImageUrl(ep.still_path, 'w780'));
+                        const compact = typeof window !== 'undefined' && window.innerWidth < 768 && window.devicePixelRatio <= 2;
+                        map.set(absoluteCounter, buildTmdbImageUrl(ep.still_path, compact ? 'w300' : 'w780'));
                     }
                     absoluteCounter++;
                 }

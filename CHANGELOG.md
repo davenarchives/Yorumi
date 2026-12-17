@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [5.0.9] - 2026-12-17
+
+- Fixed stalled light novel chapter lists. Mobile and backend use the current AllNovelFull domain. Mobile providers resolve independently, saved chapters stay visible while refreshing, and empty results offer a retry.
+
+- Fixed clipped Top 100 rank circles on mobile Anime, Manga and LN home screens. Centered the player seek thumb and moved Explore's paused timeline clear of the bottom navigation.
+
+- Completed episodes and chapters now bookmark their series automatically. Download queue rows show cover, full series name, format, episode or chapter and status. Failed transfers retain their labels and older cleanup timers cannot discard retries.
+- Fixed concurrent Android folder creation and reduced progress traffic. Manga pages retry transient failures and keep their original order. LN library lists no longer load every chapter body on each save.
+- Explore episodes can be pulled down from the list at the top. Browse Anime now scrolls just the three sort pills, keeping See all and the arrows visible. Studio, Browse and Top 100 have a back arrow.
+- Catalog and Library search now accept more alternate titles, lowercase names, punctuation and initials.
+
+- Mobile tabs remember scroll positions. Returning to Explore resumes the current feed for up to ten minutes. Swiping left still opens details, and the hamburger drawer uses a lighter blur and shorter transition.
+- Mobile home screens delay offscreen carousels and episode artwork. Anime updates, manga chapters and novel metadata load independently of the first available details. Concurrent source and thumbnail lookups share work.
+- Explore pauses offscreen players and waits for a swipe to settle before creating a missing embed. On unconstrained connections it can prepare one paused preview after playback starts.
+
+- Fixed network transition stalls by sharing connectivity monitoring, ignoring stale probes, bounding mobile requests and retrying interrupted playback lookups. Brief handoffs no longer immediately redirect to the offline library.
+- Explore fullscreen hides the tablet sidebar and uses the entire viewport on rotation. Opening Eps on phones lifts the uncropped trailer above the episode sheet. Android Back closes these overlays first.
+
+- Reduced memory use in large anime, manga and manhwa libraries by loading full media only on demand. Android now mirrors completed download records outside WebView storage for recovery after in-place updates and preserves older video files during discovery.
+- The seasonal home row and its Browse link now switch to the next broadcast lineup in December, March, June and September. December uses the following winter's premiere year.
+
+- Fixed slow episode loading from Continue Watching. Saved shows appear while the home catalog loads, and details can show episode numbers from watch history while metadata loads. Standalone native builds skip unavailable backend scraper requests.
+
 ## [5.0.8] - 2026-11-27
 
 - Hardened desktop, Android, and iOS app updates (`updater.rs`, `useAppUpdater.ts`, `NativeDownloadStoragePlugin.java`): Windows updates now verify download completeness, wait for Yorumi's exact PID to exit before running the installer, and automatically fall back to the interactive setup wizard if silent `/S` fails; Android verifies APK completeness and resets modal state if the system installer is dismissed; iOS detects `.ipa` assets properly.

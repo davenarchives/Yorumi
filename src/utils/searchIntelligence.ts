@@ -4,7 +4,33 @@ export interface SearchCorrection {
 }
 
 const ALIAS_MAP: Record<string, string> = {
-    op: 'One Piece',
+    'wan pisu': 'One Piece',
+    'ore dake level up na ken': 'Solo Leveling',
+    'na honjaman level up': 'Solo Leveling',
+    'solo leveling': 'Solo Leveling',
+    'jeonjijeok dokja sijeom': "Omniscient Reader's Viewpoint",
+    'boku no hero academia': 'My Hero Academia',
+    'jujutsu kaisen': 'Jujutsu Kaisen',
+    '進撃の巨人': 'Attack on Titan',
+    '鬼滅の刃': 'Demon Slayer',
+    '呪術廻戦': 'Jujutsu Kaisen',
+    '나 혼자만 레벨업': 'Solo Leveling',
+    '전지적 독자 시점': "Omniscient Reader's Viewpoint",
+    'the world after the fall': 'The World After the Fall',
+    'return of the blossoming blade': 'Return of the Mount Hua Sect',
+    'eleceed': 'Eleceed',
+    'youkoso jitsuryoku shijou shugi no kyoushitsu e': 'Classroom of the Elite',
+    'mushoku tensei jobless reincarnation': 'Mushoku Tensei',
+    'jobless reincarnation': 'Mushoku Tensei',
+    're zero starting life in another world': 'Re:Zero',
+    'yofukashi no uta': 'Call of the Night',
+    'dungeon meshi': 'Delicious in Dungeon',
+    'oreimo': 'Oreimo',
+    'dxd': 'High School DxD',
+    'hsdxd': 'High School DxD',
+    'tog': 'Tower of God',
+    'sl': 'Solo Leveling',
+    'op': 'One Piece',
     opm: 'One-Punch Man',
     wanpanman: 'One-Punch Man',
     aot: 'Attack on Titan',
@@ -140,6 +166,8 @@ const POPULAR_TITLES: string[] = [
 
 const normalizeSearchText = (value: string) =>
     String(value || '')
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase()
         .replace(/['\u2019\u2018`]/g, '')
         .replace(/[^\p{L}\p{N}]+/gu, ' ')
@@ -172,14 +200,32 @@ const damerauLevenshtein = (a: string, b: string): number => {
     return dp[m][n];
 };
 
-/**
- * Resolves known shorthand/alternative aliases (e.g. "opm" -> "One-Punch Man", "snk" -> "Attack on Titan").
- */
-export const resolveSearchAlias = (rawQuery: string): string | null => {
-    const norm = normalizeSearchText(rawQuery);
-    if (!norm) return null;
-    return ALIAS_MAP[norm] || null;
-};
+const compact = (value: string) => normalizeSearchText(value).replace(/ /g, '');
+const initials = (title: string) => normalizeSearchText(title).split(' ').map(word => word[0]).join('');
+const aliases = new Map<string, string>();
+for (const [alias, title] of Object.entries(ALIAS_MAP)) aliases.set(compact(alias), title);
+const knownTitles = [...new Set([...POPULAR_TITLES, ...Object.values(ALIAS_MAP)])];
+for (const title of knownTitles) aliases.set(compact(title), title);
+for (const title of knownTitles) {
+    const acronym = initials(title);
+    if (acronym.length >= 3 && !aliases.has(acronym)) aliases.set(acronym, title);
+}
+
+export function resolveSearchAlias(rawQuery: string): string | null {
+    return aliases.get(compact(rawQuery)) ?? null;
+}
+
+export function matchesSearchTitle(query: string, ...titles: Array<string | null | undefined>) {
+    const key = compact(query);
+    if (!key) return !query.trim();
+    const resolved = aliases.get(key);
+    return titles.some(title => {
+        if (!title) return false;
+        const normalized = compact(title);
+        return normalized.includes(key) || (key.length >= 2 && initials(title) === key)
+            || Boolean(resolved && (aliases.get(normalized) === resolved || normalized.includes(compact(resolved))));
+    });
+}
 
 /**
  * Detects likely typos against known titles and live result titles to power "Did you mean ...?".
@@ -192,7 +238,7 @@ export const suggestSearchCorrection = (
     if (norm.length < 3) return null;
 
     // 1. Exact alias match (e.g., "opm", "aot", "orv", "kusuriya")
-    const aliasHit = ALIAS_MAP[norm];
+    const aliasHit = resolveSearchAlias(norm);
     if (aliasHit && normalizeSearchText(aliasHit) !== norm) {
         return { correctedQuery: aliasHit, isAlias: true };
     }

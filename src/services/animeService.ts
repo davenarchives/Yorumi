@@ -1,3 +1,4 @@
+import { getHomeSeason } from '../utils/animeSeason';
 // API Service for Anime operations - TMDB catalog with legacy AniList ID resolution
 import axios from "axios";
 import type { Anime } from "../types/anime";
@@ -587,18 +588,6 @@ const buildTmdbPageResult = (items: TmdbSearchResult[], page: number, limit: num
     };
 };
 
-const getCurrentSeasonWindow = () => {
-    const now = new Date();
-    const month = now.getMonth();
-    const startMonth = Math.floor(month / 3) * 3;
-    const first = new Date(Date.UTC(now.getFullYear(), startMonth, 1));
-    const last = new Date(Date.UTC(now.getFullYear(), startMonth + 3, 0));
-    return {
-        start: first.toISOString().slice(0, 10),
-        end: last.toISOString().slice(0, 10),
-    };
-};
-
 const TMDB_ANIME_GENRES: Record<string, number> = {
     action: 10759,
     adventure: 10759,
@@ -693,7 +682,6 @@ type HomeBundleSections = Partial<Record<
 >>;
 const HOME_BUNDLE_SECTION_KEYS = [
     'spotlightAnime',
-    'latestUpdates',
     'trendingAnime',
     'popularSeason',
     'popularMonth',
@@ -717,17 +705,29 @@ export const animeService = {
         const cacheKey = 'anilist-daily-trends-v1';
         const cached = getCached(cacheKey, 10 * 60 * 1000) as Anime[] | null;
         if (cached?.length) return cached;
-        const anime = (await getLocalAniListDailyTrendingAnime()).map(mapAnilistToAnime);
-        if (anime.length > 0) setCache(cacheKey, anime, 10 * 60 * 1000);
-        return anime;
+        const pending = inFlightRequests.get(cacheKey);
+        if (pending) return pending;
+        const request = (async () => {
+            const anime = (await getLocalAniListDailyTrendingAnime()).map(mapAnilistToAnime);
+            if (anime.length > 0) setCache(cacheKey, anime, 10 * 60 * 1000);
+            return anime;
+        })().finally(() => inFlightRequests.delete(cacheKey));
+        inFlightRequests.set(cacheKey, request);
+        return request;
     },
     async getTmdbTrendingNow(): Promise<Anime[]> {
         const cacheKey = 'tmdb-trending-now-v1';
         const cached = getCached(cacheKey, 10 * 60 * 1000) as Anime[] | null;
         if (cached?.length) return cached;
-        const anime = (await tmdbService.getDailyTrendingAnime(24)).map(mapTmdbSearchResultToAnime);
-        if (anime.length > 0) setCache(cacheKey, anime, 10 * 60 * 1000);
-        return anime;
+        const pending = inFlightRequests.get(cacheKey);
+        if (pending) return pending;
+        const request = (async () => {
+            const anime = (await tmdbService.getDailyTrendingAnime(24)).map(mapTmdbSearchResultToAnime);
+            if (anime.length > 0) setCache(cacheKey, anime, 10 * 60 * 1000);
+            return anime;
+        })().finally(() => inFlightRequests.delete(cacheKey));
+        inFlightRequests.set(cacheKey, request);
+        return request;
     },
     async getStudioAnime(name: string, page = 1, sort: StudioSort = 'topRated') {
         const cacheKey = `studio-anime-v1:${name.toLowerCase()}:${page}:${sort}`;
@@ -834,7 +834,8 @@ export const animeService = {
     },
 
     async getHomeFastData() {
-        const cacheKey = 'home-fast-data-v42';
+        const current = getHomeSeason();
+        const cacheKey = `home-fast-data-v44-${current.key}`;
         const cached = getCached(cacheKey, DETAIL_CACHE_TTL);
         if (cached) return cached;
 
@@ -846,14 +847,7 @@ export const animeService = {
             try {
                 let payload: any = null;
                 if (USES_LOCAL_SOURCES) {
-                    const [home, latest] = await Promise.all([
-                        getLocalAniListAnimeHome(),
-                        getLocalAllMangaLatestUpdates(1, 18).catch(() => ({ data: [] })),
-                    ]);
-                    payload = {
-                        ...home,
-                        latestEpisodes: Array.isArray(latest?.data) && latest.data.length > 0 ? latest.data : home.latestEpisodes,
-                    };
+                    payload = { ...await getLocalAniListAnimeHome(), latestEpisodes: [] };
                 } else {
                     try {
                         const [res, extended] = await Promise.all([
@@ -866,14 +860,7 @@ export const animeService = {
                         const basePayload = await res.json();
                         payload = { ...basePayload, ...(extended || {}) };
                     } catch {
-                        const [home, latest] = await Promise.all([
-                            getLocalAniListAnimeHome(),
-                            getLocalAllMangaLatestUpdates(1, 18).catch(() => ({ data: [] })),
-                        ]);
-                        payload = {
-                            ...home,
-                            latestEpisodes: Array.isArray(latest?.data) && latest.data.length > 0 ? latest.data : home.latestEpisodes,
-                        };
+                        payload = { ...await getLocalAniListAnimeHome(), latestEpisodes: [] };
                     }
                 }
 
@@ -912,7 +899,9 @@ export const animeService = {
                         ? payload.latestEpisodes.map(mapLatestUpdateItemToAnime)
                         : [],
                     trendingAnime: (payload?.trending?.media?.map(mapTopTenItemToAnime) || []).filter(isReleasedTrendingAnime),
-                    popularSeason: payload?.seasonal?.media?.map(mapTopTenItemToAnime) || [],
+                    popularSeason: (payload?.seasonal?.media?.map(mapTopTenItemToAnime) || []).filter(
+                        (item: Anime) => item.season?.toUpperCase() === current.season && item.year === current.year
+                    ),
                     popularMonth: payload?.monthly?.media?.map(mapTopTenItemToAnime) || [],
                     topAnime: payload?.topAnime?.media?.map(mapTopTenItemToAnime) || [],
                     topRatedAnime: payload?.topRated?.media?.map(mapTopTenItemToAnime) || [],
@@ -1730,7 +1719,8 @@ export const animeService = {
 
     // Get popular this season from the TMDB-backed catalog (deduplicated).
     async getPopularThisSeason(page: number = 1, limit: number = 10) {
-        const cacheKey = `popular-season-v2-${page}-${limit}`;
+        const seasonWindow = getHomeSeason();
+        const cacheKey = `popular-season-v3-${seasonWindow.key}-${page}-${limit}`;
         const cached = getCached(cacheKey, DETAIL_CACHE_TTL);
         if (cached) return cached;
 
@@ -1741,7 +1731,6 @@ export const animeService = {
         const fetchPromise = (async () => {
             try {
                 if (shouldUseDirectTmdb()) {
-                    const seasonWindow = getCurrentSeasonWindow();
                     const pageData = await tmdbService.discoverAnime({
                         page,
                         sortBy: 'popularity.desc',
@@ -1752,7 +1741,7 @@ export const animeService = {
                     if (result.data.length > 0) setCache(cacheKey, result, DETAIL_CACHE_TTL);
                     return result;
                 }
-                const res = await fetch(`${API_BASE}/anime/seasonal?page=${page}&limit=${limit}`);
+                const res = await fetch(`${API_BASE}/anime/seasonal?season=${seasonWindow.season}&year=${seasonWindow.year}&page=${page}&limit=${limit}`);
                 if (!res.ok) {
                     console.warn(`Failed to fetch popular season: ${res.statusText}`);
                     return { data: [], pagination: null };
