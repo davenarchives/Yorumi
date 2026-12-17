@@ -295,7 +295,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
-        UpdateInstalledReceiver.clear(this);
+        UpdateInstalledReceiver.dismissNotice(this);
         applyEdgeToEdge();
         dispatchNetworkStateToWebView(isNetworkConnected());
     }

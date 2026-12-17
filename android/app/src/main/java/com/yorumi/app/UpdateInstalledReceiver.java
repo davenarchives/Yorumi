@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.SystemClock;
+import android.widget.Toast;
 import androidx.core.app.NotificationCompat;
 
 /** Only resume a recent user-initiated update, never a routine external install. */
@@ -23,6 +24,12 @@ public final class UpdateInstalledReceiver extends BroadcastReceiver {
 
     static void clear(Context context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(STARTED).apply();
+        dismissNotice(context);
+    }
+
+    static void dismissNotice(Context context) {
+        // Android may resume the old activity before killing it to replace the APK.
+        // Only the replacement broadcast should consume the pending reopen request.
         context.getSystemService(NotificationManager.class).cancel(NOTICE);
     }
 
@@ -32,6 +39,8 @@ public final class UpdateInstalledReceiver extends BroadcastReceiver {
         clear(context);
         long age = SystemClock.elapsedRealtime() - started;
         if (started == 0 || age < 0 || age > 120_000) return;
+        String name = context.getPackageName();
+        if (!name.equals(context.getPackageManager().getInstallerPackageName(name))) return;
 
         Intent open = new Intent(context, MainActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -50,6 +59,8 @@ public final class UpdateInstalledReceiver extends BroadcastReceiver {
                 .setContentTitle("Yorumi updated")
                 .setContentText("Tap to reopen Yorumi")
                 .setContentIntent(tap).setAutoCancel(true).build());
+        } else {
+            Toast.makeText(context, "Yorumi updated. Open Yorumi to continue.", Toast.LENGTH_LONG).show();
         }
         try {
             context.startActivity(open);

@@ -116,7 +116,7 @@ const CHANGELOG_ENTRIES = [
     date: 'December 17, 2026',
     summary: 'Faster mobile navigation, more reliable light novel chapters, smoother Explore controls and better recovery for offline libraries.',
     highlights: [
-      { title: "Android installer", body: "Build 510 opens the system installation prompt directly. If an older build stalls at 100%, close Yorumi, download Yorumi.apk from the release page and open it from Downloads. Keep the existing app installed to preserve your data." },
+      { title: "Android installer", body: "Build 511 opens the system installation prompt directly. If an older build stalls at 100%, close Yorumi, download Yorumi.apk from the release page and open it from Downloads. Keep the existing app installed to preserve your data." },
       { title: "Light novel chapters", body: "The details page shows saved and downloaded chapters while it checks for updates. The app connects directly to the new AllNovelFull address, reuses the page that identified the book, and lets either provider return a match without waiting for the other. If neither returns chapters, tap Retry chapters." },
       { title: "Continue Watching and details", body: "Saved shows appear while the anime catalog loads. Episode numbers from watch history can appear before fresh metadata arrives. Anime, manga and novel details show available artwork and text while episode and chapter requests run. Standalone mobile builds skip unavailable backend requests." },
       { title: "Navigation and artwork", body: "Mobile tabs remember where you scrolled. The account drawer opens with a shorter animation. Offscreen home rows and episode artwork load later, and overlapping requests for the same source or thumbnail share the result." },

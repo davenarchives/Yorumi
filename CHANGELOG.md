@@ -4,7 +4,7 @@
 
 ## [5.0.9] - 2026-12-17
 
-- Android rebuild 510 stages APKs with PackageInstaller. After an in-app update the app tries to reopen and offers a notification when allowed. The update controls unlock after handoff and failed checks no longer imply the app is current. Restored the four release note sections used by the update dialog.
+- Android rebuild 511 stages APKs with PackageInstaller. After an in-app update the app tries to reopen and offers a notification when allowed. The update controls unlock after handoff and failed checks no longer imply the app is current. Restored the four release note sections used by the update dialog.
 
 - Fixed stalled light novel chapter lists. Mobile and backend use the current AllNovelFull domain. Mobile providers resolve independently, saved chapters stay visible while refreshing, and empty results offer a retry.
 
