@@ -5,7 +5,7 @@ import { AdaptiveEngine } from './adaptive';
 const NOVELBIN_BASE = 'https://novel-bin.com';
 const WUXIA_BASE = 'https://wuxiaworld.site';
 const ROYALROAD_BASE = 'https://www.royalroad.com';
-const ALLNOVELFULL_BASE = 'https://allnovelfull.com';
+const ALLNOVELFULL_BASE = 'https://novgo.net';
 
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
@@ -724,7 +724,7 @@ export async function searchAllNovelFull(query: string): Promise<NovelSearchResu
         const results: NovelSearchResult[] = [];
         const seenSlugs = new Set<string>();
 
-        AdaptiveEngine.query($, '.list-truyen .row, .con, .list .item', 'mediaSearchCard').each((_, el) => {
+        AdaptiveEngine.query($, '.list-truyen .row, .li-row, .con, .list .item', 'mediaSearchCard').each((_, el) => {
             let title = $(el).find('.truyen-title a, h3.tit a, h3 a').first().text().trim();
             let href = $(el).find('.truyen-title a, h3.tit a, h3 a').first().attr('href');
             if (!title || !href) {

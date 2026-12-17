@@ -107,7 +107,7 @@ function scoreMatch(candidateTitle: string, targetTitles: string[], source: stri
 
 class LNService {
     async searchNovels(query: string) {
-        const cacheKey = `ln:v4:search:${hashKey(query)}`;
+        const cacheKey = `ln:v5:search:${hashKey(query)}`;
         const cached = await cacheGet<novelScraper.NovelSearchResult[]>(cacheKey).catch(() => null);
         if (cached) return cached;
 
@@ -130,7 +130,7 @@ class LNService {
         const cleanTitles = [...new Set(titles.map((t) => String(t || '').trim()).filter((t) => /[A-Za-z0-9]/.test(t)))];
         if (cleanTitles.length === 0) return null;
 
-        const cacheKey = `ln:v4:resolve:${hashKey(cleanTitles.join('|'))}`;
+        const cacheKey = `ln:v5:resolve:${hashKey(cleanTitles.join('|'))}`;
         const cached = await cacheGet<string>(cacheKey).catch(() => null);
         if (cached) return cached;
 
@@ -186,7 +186,7 @@ class LNService {
     }
 
     async getNovelDetails(scraperId: string, refresh = false) {
-        const cacheKey = `ln:v4:details:${scraperId}`;
+        const cacheKey = `ln:v5:details:${scraperId}`;
         if (!refresh) {
             const cached = await cacheGet<novelScraper.NovelDetails>(cacheKey).catch(() => null);
             if (cached && Array.isArray(cached.chapters) && cached.chapters.length > 0) {
