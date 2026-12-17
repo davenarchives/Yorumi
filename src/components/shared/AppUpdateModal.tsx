@@ -186,7 +186,7 @@ export default function AppUpdateModal() {
         updater.status === 'downloading'
             ? `Downloading (${updater.progress}%)`
             : updater.status === 'installing'
-            ? 'Installing…'
+            ? isTauri() ? 'Installing…' : 'Opening installer…'
             : isTauri()
             ? 'Download & Install'
             : 'Download';
@@ -273,7 +273,7 @@ export default function AppUpdateModal() {
                         <div className="mb-3">
                             <div className="mb-1 flex items-center justify-between text-xs font-semibold text-zinc-300">
                                 <span>
-                                    {updater.status === 'installing' ? 'Installing update…' : 'Downloading update…'}
+                                    {updater.status === 'installing' ? primaryLabel : 'Downloading update…'}
                                 </span>
                                 <span className="tabular-nums">{updater.progress}%</span>
                             </div>

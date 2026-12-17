@@ -71,3 +71,9 @@ For live Vite testing, run `npm run dev:mobile` and set `CAPACITOR_SERVER_URL` t
 - Android is the current mobile release target; iOS is not part of v4.2.0.
 
 - Android system Back uses React Router history on both Tauri and Capacitor; direct entries fall back to the relevant section, and anime playback closes first. Detail-page back buttons also return to the preceding route when available.
+
+
+## Android updates
+
+- Android build 510 (v5.0.9 rebuild) stages the signed APK in a PackageInstaller session for the current package. Progress reaches 100% after writing and syncing the stream. The package-scoped callback opens Android confirmation from the foreground activity, or reports a failure or timeout. The modal unlocks on handoff so cancelling is recoverable. A short-lived confirmation marker lets MY_PACKAGE_REPLACED attempt a one-time reopen for in-app updates. Android can block background launches, so a low-priority notification offers a tap to open when permitted. Resuming the app clears both.
+- Earlier clients cannot receive installer changes until updated. Open the signed APK from Downloads for an in-place update. Do not uninstall or clear storage. Same-version rebuilds require manual installation because version checks compare the public version name.

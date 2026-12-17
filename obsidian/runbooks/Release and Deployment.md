@@ -49,3 +49,8 @@ source_paths:
 4. Validate desktop, backend, website, and Android as applicable.
 5. Verify the signed fallback APK in `release-assets/` matches the previous certificate and the new version. Exclude other generated build artifacts.
 6. Verify the five stable downloads on the version tag before updating the production website. Main pushes also build the apps, but only tags publish release assets.
+
+
+## Update dialog release notes
+
+Keep the introduction unheaded. Use the four level-two headings New Features, Improvements, Fixes and Under the hood with short bullets and bold labels. AppUpdateModal maps these headings to icons. Android version codes must increase beyond all prior builds, including same-version rebuilds.

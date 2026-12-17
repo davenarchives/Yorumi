@@ -206,16 +206,13 @@ export function useAppUpdater(): AppUpdateState {
             setProgress(0);
             setError(null);
             try {
-                await downloadAndInstallAndroidApk(downloadUrl, (pct) => {
+                await downloadAndInstallAndroidApk(downloadUrl, pct => {
                     setProgress(pct);
-                    if (pct >= 100) setStatus('installing');
+                    if (pct === 100) setStatus('installing');
                 });
-                setStatus('installing');
-                // Reset after Android hands off to the system installer so cancelling
-                // the Android install sheet doesn't leave the modal stuck on "Installing…"
-                window.setTimeout(() => {
-                    setStatus((prev) => (prev === 'installing' ? 'idle' : prev));
-                }, 1500);
+                // Android now owns the confirmation UI. Cancellation must leave retry available.
+                setStatus('idle');
+                setProgress(0);
             } catch (err) {
                 setStatus('error');
                 setError(err instanceof Error ? err.message : String(err));

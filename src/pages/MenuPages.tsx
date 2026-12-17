@@ -1615,7 +1615,7 @@ export function AboutPage() {
                 setUpdateStatus(`New version available: v${latest}`);
             }
         } catch {
-            setUpdateStatus(`Current version: v${APP_VERSION}`);
+            setUpdateStatus('Could not check for updates. Try Releases & Changelog below.');
         } finally {
             setCheckingUpdate(false);
         }

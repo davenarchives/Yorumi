@@ -1,49 +1,30 @@
-# Yorumi v5.0.9
+Yorumi **v5.0.9** improves mobile navigation, Explore, offline libraries and chapter loading.
 
-## Light novel chapters
+If Android stays at **Installing...**, close Yorumi and download **Yorumi.apk** from the release page. Open it from Downloads to update in place. Keep your existing app installed.
 
-The details page shows saved and downloaded chapters while it checks for updates. The app connects directly to the new AllNovelFull address, reuses the page that identified the book, and lets either provider return a match without waiting for the other. If neither returns chapters, tap Retry chapters.
+## New Features
+- **Automatic Library entries** add a series when its first episode or chapter finishes downloading.
+- **Download Queue** shows each cover, series name, format, episode or chapter and status.
+- **Explore episodes** lift the trailer above the list. Pull down from the top to close it.
+- **Seasonal anime** switches to the next lineup in March, June, September and December.
 
-## Continue Watching and details
+## Improvements
+- **Mobile navigation** remembers scroll positions and opens the account drawer faster.
+- **Explore** resumes your feed for up to ten minutes and pauses offscreen trailers.
+- **Details** show available artwork and text while episodes and chapters load.
+- **Search** recognizes lowercase names, initials, punctuation and alternate titles.
+- **Browse Anime** keeps See all and both arrows visible while you swipe the sort pills.
 
-Saved shows appear while the anime catalog loads. Episode numbers from watch history can appear before fresh metadata arrives. Anime, manga and novel details show available artwork and text while episode and chapter requests run. Standalone mobile builds skip unavailable backend requests.
+## Fixes
+- **Android updates** use the system package installer directly. Cancelling leaves the controls available. If Android keeps Yorumi closed after an update, tap the update notification when available or open the app again.
+- **Light novels** keep saved chapters visible during refresh and offer a retry when sources return nothing.
+- **Continue Watching** shows saved anime and episode numbers while the catalog loads.
+- **Downloads** handle large collections, parallel saves and retries more reliably. Android keeps a recovery index for in-place updates.
+- **Connectivity** handles brief interruptions without immediately switching to the offline Library.
+- **Explore fullscreen** hides the sidebar in landscape. Android Back closes open overlays first.
+- **Mobile layout** restores back buttons on Studio, Browse and Top 100 and fixes clipped rank badges and playback controls.
 
-## Navigation and artwork
-
-Mobile tabs remember where you scrolled. The account drawer opens with a shorter animation. Offscreen home rows and episode artwork load later, and overlapping requests for the same source or thumbnail share the result.
-
-## Explore previews
-
-Returning within ten minutes resumes your feed. Trailers pause offscreen and the app waits for a swipe to settle before creating a new player. On unrestricted connections it can prepare one paused preview after playback starts.
-
-## Explore controls
-
-Swipe left for anime details. Tap Eps to lift the full trailer above the episode list. Pull down from the top of the list to dismiss it. Fullscreen keeps the sidebar hidden in landscape. Android Back closes the open overlay first.
-
-## Download queue and Library
-
-Finishing an episode or chapter adds its series to your Library. Queue entries show the cover, full series name, format, episode or chapter and status. Failed items keep their labels and retrying a transfer no longer lets an old timer remove it.
-
-## Large downloads and updates
-
-Large anime, manga and manhwa collections load media on demand. Light novel lists avoid reading every chapter body. Android keeps a separate index of completed downloads for in-place updates and preserves older videos during discovery. Uninstalling or clearing app data can still remove downloads.
-
-## Transfer reliability
-
-Concurrent Android downloads can share a newly created folder. Progress updates are less frequent and manga pages retry temporary errors while keeping their original order.
-
-## Connection changes
-
-Brief Wi-Fi or mobile data interruptions no longer immediately send you to the offline Library. The app ignores outdated connection checks, limits how long mobile requests can wait and retries interrupted playback lookups.
-
-## Search and seasons
-
-Catalog and Library search recognize lowercase titles, initials, punctuation variations and more alternate names. The seasonal anime row and its Browse link roll forward in March, June, September and December. December shows the following winter.
-
-## Browse and playback
-
-Swipe the Newest, Popular and Top rated pills while See all and the arrows stay in place. Studio, Browse and Top 100 have back buttons. Mobile rank badges and the seek handle fit inside their controls, and the paused Explore timeline sits above navigation.
-
-## Installation
-
-Use the signed APK to update Android in place. The iOS IPA is an unsigned beta. Desktop downloads include Windows installers, a universal macOS disk image and Linux packages.
+## Under the hood
+- **Artwork and sources** share overlapping requests and defer offscreen work.
+- **Novel providers** resolve independently and use the current AllNovelFull address.
+- **Storage** loads large media on demand and reduces progress updates during transfers.

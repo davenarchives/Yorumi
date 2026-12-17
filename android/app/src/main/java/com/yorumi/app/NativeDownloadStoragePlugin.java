@@ -11,7 +11,15 @@ import android.os.Build;
 import android.os.Environment;
 import android.net.Uri;
 import android.provider.Settings;
-import androidx.core.content.FileProvider;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.content.pm.PackageInstaller;
+import android.os.Handler;
+import android.os.Looper;
+import androidx.core.content.ContextCompat;
+import java.io.OutputStream;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
@@ -767,6 +775,7 @@ public class NativeDownloadStoragePlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         catalogWorker.shutdown();
+        updateWorker.shutdownNow();
         super.handleOnDestroy();
     }
 
@@ -911,96 +920,125 @@ public class NativeDownloadStoragePlugin extends Plugin {
             return;
         }
 
-        Executors.newSingleThreadExecutor().execute(() -> {
-            File updateDir = new File(getContext().getCacheDir(), "updates");
-            if (!updateDir.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                updateDir.mkdirs();
-            }
-            File apkFile = new File(updateDir, "Yorumi-update.apk");
-            File tempFile = new File(updateDir, "Yorumi-update.apk.part");
-
+        updateWorker.execute(() -> {
+            PackageInstaller installer = getContext().getPackageManager().getPackageInstaller();
+            int sessionId = -1;
             try {
-                Request request = new Request.Builder()
-                    .url(rawUrl)
-                    .header("User-Agent", "Yorumi-Android-Updater/1.0")
-                    .build();
-
+                Request request = new Request.Builder().url(rawUrl)
+                    .header("User-Agent", "Yorumi-Android-Updater/1.0").build();
                 try (Response response = client.newCall(request).execute()) {
                     if (!response.isSuccessful() || response.body() == null) {
-                        call.reject("Update server returned HTTP " + response.code());
-                        return;
+                        throw new IOException("Update server returned HTTP " + response.code());
                     }
                     ResponseBody body = response.body();
                     long total = body.contentLength();
-                    long downloaded = 0;
-                    int lastPercent = -1;
-
-                    try (InputStream in = new BufferedInputStream(body.byteStream(), BUFFER_SIZE);
-                         BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(tempFile), BUFFER_SIZE)) {
-                        byte[] buf = new byte[BUFFER_SIZE];
-                        int read;
-                        while ((read = in.read(buf)) != -1) {
-                            out.write(buf, 0, read);
-                            downloaded += read;
-                            int pct = total > 0 ? (int) Math.min(100L, (downloaded * 100L) / total) : 0;
-                            if (pct != lastPercent) {
-                                lastPercent = pct;
-                                JSObject evt = new JSObject();
-                                evt.put("percent", pct);
-                                evt.put("downloaded", downloaded);
-                                evt.put("total", total);
-                                notifyListeners("updateDownloadProgress", evt);
+                    PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                        PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                    params.setAppPackageName(getContext().getPackageName());
+                    if (total > 0) params.setSize(total);
+                    sessionId = installer.createSession(params);
+                    try (PackageInstaller.Session session = installer.openSession(sessionId)) {
+                        long downloaded = 0;
+                        int lastPercent = -1;
+                        try (InputStream in = body.byteStream();
+                             OutputStream out = session.openWrite("base.apk", 0, total)) {
+                            byte[] buf = new byte[BUFFER_SIZE];
+                            int read;
+                            while ((read = in.read(buf)) != -1) {
+                                out.write(buf, 0, read);
+                                downloaded += read;
+                                int pct = total > 0 ? (int) Math.min(99L, downloaded * 100L / total) : 0;
+                                if (pct != lastPercent) {
+                                    lastPercent = pct;
+                                    JSObject evt = new JSObject();
+                                    evt.put("percent", pct);
+                                    evt.put("downloaded", downloaded);
+                                    evt.put("total", total);
+                                    notifyListeners("updateDownloadProgress", evt);
+                                }
                             }
+                            if (downloaded == 0 || (total > 0 && downloaded != total)) {
+                                throw new IOException("Incomplete APK. Please retry.");
+                            }
+                            session.fsync(out);
                         }
-                        out.flush();
-                    }
-
-                    if (downloaded <= 0 || (total > 0 && downloaded < total)) {
-                        if (tempFile.exists()) {
-                            //noinspection ResultOfMethodCallIgnored
-                            tempFile.delete();
-                        }
-                        call.reject("Downloaded update APK is incomplete. Please try again.");
-                        return;
+                        JSObject ready = new JSObject();
+                        ready.put("percent", 100);
+                        notifyListeners("updateDownloadProgress", ready);
+                        commitUpdate(call, session, sessionId);
                     }
                 }
-
-                if (apkFile.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    apkFile.delete();
-                }
-                if (!tempFile.renameTo(apkFile)) {
-                    call.reject("Failed to finalize update APK");
-                    return;
-                }
-
-                JSObject doneEvt = new JSObject();
-                doneEvt.put("percent", 100);
-                doneEvt.put("downloaded", apkFile.length());
-                doneEvt.put("total", apkFile.length());
-                notifyListeners("updateDownloadProgress", doneEvt);
-
-                Uri apkUri = FileProvider.getUriForFile(
-                    getContext(),
-                    getContext().getPackageName() + ".fileprovider",
-                    apkFile
-                );
-                Intent installIntent = new Intent(Intent.ACTION_VIEW);
-                installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-                installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                getContext().startActivity(installIntent);
-
-                JSObject res = new JSObject();
-                res.put("installed", true);
-                call.resolve(res);
             } catch (Exception e) {
-                if (tempFile.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    tempFile.delete();
+                if (sessionId >= 0) {
+                    try { installer.abandonSession(sessionId); } catch (RuntimeException ignored) {}
                 }
-                call.reject("Failed to download update: " + e.getMessage());
+                call.reject("Could not prepare update: " + e.getMessage());
             }
         });
+    }
+
+    private final ExecutorService updateWorker = Executors.newSingleThreadExecutor();
+
+    // Android reads its own staged APK. No file manager or temporary URI grant is required.
+    private void commitUpdate(PluginCall call, PackageInstaller.Session session, int id) {
+        Context context = getContext().getApplicationContext();
+        String action = context.getPackageName() + ".INSTALL_UPDATE." + id;
+        Handler main = new Handler(Looper.getMainLooper());
+        class InstallResult extends BroadcastReceiver implements Runnable {
+            boolean finished;
+
+            void close() {
+                finished = true;
+                main.removeCallbacks(this);
+                context.unregisterReceiver(this);
+            }
+
+            @Override public void run() {
+                if (finished) return;
+                close();
+                call.reject("Android did not open the installer. Retry or download the APK from GitHub.");
+            }
+
+            @Override public void onReceive(Context ctx, Intent result) {
+                if (finished || result.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != id) return;
+                close();
+                int status = result.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    Intent confirm = result.getParcelableExtra(Intent.EXTRA_INTENT);
+                    if (confirm == null || getActivity() == null || !getActivity().hasWindowFocus()) {
+                        call.reject("Keep Yorumi open and retry to confirm the update.");
+                        return;
+                    }
+                    try {
+                        UpdateInstalledReceiver.expectUpdate(context);
+                        getActivity().startActivity(confirm);
+                    } catch (RuntimeException e) {
+                        UpdateInstalledReceiver.clear(context);
+                        call.reject("Could not open the Android installer. Download the APK from GitHub.");
+                        return;
+                    }
+                } else if (status != PackageInstaller.STATUS_SUCCESS) {
+                    call.reject("Android rejected the update: " + result.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+                    return;
+                }
+                JSObject response = new JSObject();
+                response.put("installed", status == PackageInstaller.STATUS_SUCCESS);
+                call.resolve(response);
+            }
+        }
+        InstallResult receiver = new InstallResult();
+        // The OS fills the status and confirmation intent into this package-scoped callback.
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+        PendingIntent callback = PendingIntent.getBroadcast(context, id,
+            new Intent(action).setPackage(context.getPackageName()), flags);
+        ContextCompat.registerReceiver(context, receiver, new IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED);
+        main.postDelayed(receiver, 30_000);
+        try {
+            session.commit(callback.getIntentSender());
+        } catch (RuntimeException error) {
+            receiver.close();
+            throw error;
+        }
     }
 }
