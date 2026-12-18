@@ -22,6 +22,8 @@ source_paths:
 
 ## Android
 
+Use the Ubuntu runner’s preinstalled command-line tools to install the pinned NDK, platform and Build Tools. The legacy SDK package named `tools` is unavailable.
+
 - `.github/workflows/mobile-release.yml` uses Node 22, Java 21, Rust and the Android NDK.
 - Signed builds require `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets.
 - With signing configured, CI runs `npm run android:build:release` and uploads `Yorumi.apk`.

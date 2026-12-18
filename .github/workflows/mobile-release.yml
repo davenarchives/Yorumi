@@ -35,10 +35,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
-      - uses: android-actions/setup-android@v3
       - name: Prepare Android toolchain
         run: |
-          sdkmanager "ndk;27.1.12297006" "platforms;android-37.0" "build-tools;36.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006" "platforms;android-37.0" "build-tools;36.0.0"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
       - run: npm ci
       - name: Build Tauri APK

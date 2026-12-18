@@ -30,7 +30,7 @@ Yorumi **v5.1.0** brings Tauri to Android, adds more reading sources and restore
 
 ### Under the hood
 - **Tauri mobile** uses Rust for networking and local media, with Android services for downloads and updates.
-- **Release builds** check the application identity and version before packaging.
+- **Release builds** use the Android SDK command-line tools on the runner and verify the APK identity, version and signing certificate.
 
 ## [5.0.9] - 2026-12-17
 
