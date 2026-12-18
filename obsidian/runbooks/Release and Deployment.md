@@ -52,7 +52,7 @@ For the Android upgrade check, use the separate instrumentation project in `test
 2. Update `RELEASE_VERSION` in `website/src/App.tsx`, for the badge and update DOWNLOAD_TAG after verification. IOS_DOWNLOAD_URL remains pinned separately.
 3. Update release notes and workflow references if version-specific filenames change.
 4. Validate desktop, backend, website, and Android as applicable.
-5. Verify the signed fallback APK in `release-assets/` matches the previous certificate and the new version. Exclude other generated build artifacts.
+5. Use `release-assets/Yorumi.apk` as the v5.0.9 certificate reference only. Never publish it as the new version. For a local signing recovery, verify the Actions artifact digest and compare app sources with the tag. Sign the universal APK locally, verify its certificate, version and package, rerun the emulator test, then verify the uploaded digest. Keep the APK outside Git.
 6. Verify the four Android and desktop downloads (plus iOS when approved) on the version tag before updating the production website. Main pushes also build the apps, but only tags publish release assets.
 
 

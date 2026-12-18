@@ -27,9 +27,9 @@ import { DocumentationGuide, type DocTabId } from './Documentation';
 const RELEASE_VERSION = '5.1.0';
 const RELEASE_TAG = `v${RELEASE_VERSION}`;
 const RELEASES_URL = 'https://github.com/davenarchives/Yorumi/releases';
-// Keep public downloads on the signed stable release during the mobile audit.
-const DOWNLOAD_TAG = 'v5.0.9';
+const DOWNLOAD_TAG = RELEASE_TAG;
 const RELEASE_URL = `${RELEASES_URL}/tag/${DOWNLOAD_TAG}`;
+// Keep the iOS beta on the previous version pending a signed upgrade test.
 const IOS_DOWNLOAD_URL = `${RELEASES_URL}/download/v5.0.9/Yorumi.ipa`;
 const RELEASE_DOWNLOAD_URL = `${RELEASES_URL}/download/${DOWNLOAD_TAG}`;
 const releaseDownloadUrl = (assetName: string) => `${RELEASE_DOWNLOAD_URL}/${assetName}`;
