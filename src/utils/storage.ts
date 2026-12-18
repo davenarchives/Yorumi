@@ -185,6 +185,12 @@ const getScopedStorageKey = (key: string, uidOverride?: string | null) => {
 
 const setScopedItemForUid = (key: string, value: string, uidOverride?: string | null) => {
     const scopedKey = getScopedStorageKey(key, uidOverride);
+    if (key === STORAGE_KEYS.READ_LIST || key === STORAGE_KEYS.WATCH_LIST) {
+        // Cloud restore and imports also write these lists. Always use the latest
+        // committed snapshot, never a stale in-memory copy or a failed write.
+        if (!setLocalStorageWithCleanup(scopedKey, value)) throw Error('Library storage full');
+        return;
+    }
     storageMemoryCache.set(scopedKey, value);
 
     if (isOfflineHistoryKey(scopedKey)) {
@@ -206,6 +212,9 @@ const setScopedItem = (key: string, value: string) => {
 
 const getScopedItemForUid = (key: string, uidOverride?: string | null) => {
     const scopedKey = getScopedStorageKey(key, uidOverride);
+    if (key === STORAGE_KEYS.READ_LIST || key === STORAGE_KEYS.WATCH_LIST) {
+        return localStorage.getItem(scopedKey);
+    }
     if (storageMemoryCache.has(scopedKey)) {
         return storageMemoryCache.get(scopedKey) || null;
     }

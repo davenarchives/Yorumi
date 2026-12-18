@@ -24,11 +24,14 @@ import { motion } from 'framer-motion';
 import type { Variants } from 'framer-motion';
 import { DocumentationGuide, type DocTabId } from './Documentation';
 
-const RELEASE_VERSION = '5.0.9';
+const RELEASE_VERSION = '5.1.0';
 const RELEASE_TAG = `v${RELEASE_VERSION}`;
 const RELEASES_URL = 'https://github.com/davenarchives/Yorumi/releases';
-const RELEASE_URL = `${RELEASES_URL}/tag/${RELEASE_TAG}`;
-const RELEASE_DOWNLOAD_URL = `${RELEASES_URL}/download/${RELEASE_TAG}`;
+// Keep public downloads on the signed stable release during the mobile audit.
+const DOWNLOAD_TAG = 'v5.0.9';
+const RELEASE_URL = `${RELEASES_URL}/tag/${DOWNLOAD_TAG}`;
+const IOS_DOWNLOAD_URL = `${RELEASES_URL}/download/v5.0.9/Yorumi.ipa`;
+const RELEASE_DOWNLOAD_URL = `${RELEASES_URL}/download/${DOWNLOAD_TAG}`;
 const releaseDownloadUrl = (assetName: string) => `${RELEASE_DOWNLOAD_URL}/${assetName}`;
 
 const BASE_DOWNLOAD_COUNT = 500;
@@ -984,7 +987,7 @@ function App() {
       if (currentPage === 'get-started') {
         return {
           title: 'Download Yorumi | Windows, macOS, Linux & Android APK',
-          description: `Download Yorumi ${RELEASE_TAG} free for Windows (.exe), macOS (.dmg), Linux (.AppImage), and Android (.apk) — watch anime, read manga & light novels offline.`,
+          description: `Download Yorumi ${DOWNLOAD_TAG} free for Windows (.exe), macOS (.dmg), Linux (.AppImage), and Android (.apk) — watch anime, read manga & light novels offline.`,
           canonical: 'https://yorumi.cloud/download',
         };
       }
@@ -1187,7 +1190,7 @@ function App() {
               Yorumi
             </span>
             <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-yorumi-main/15 text-yorumi-main">
-              {RELEASE_TAG}
+              {RELEASE_TAG} preview
             </span>
           </button>
 
@@ -1509,14 +1512,14 @@ function App() {
                             <Download className="w-3.5 h-3.5 text-yorumi-muted shrink-0" />
                           </a>
                           <a
-                            href={releaseDownloadUrl('Yorumi.ipa')}
+                            href={IOS_DOWNLOAD_URL}
                             onClick={() => setHeroDropdown(null)}
                             className="flex items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-yorumi-text/10 transition-colors"
                           >
                             <AppleIcon className="w-4 h-4 text-yorumi-main shrink-0" />
                             <div className="min-w-0 flex-1">
                               <div className="text-sm font-bold text-yorumi-text">iOS (Beta)</div>
-                              <div className="text-[11px] text-yorumi-muted">Yorumi.ipa · Unsigned IPA</div>
+                              <div className="text-[11px] text-yorumi-muted">Yorumi.ipa · v5.0.9 unsigned beta</div>
                             </div>
                             <Download className="w-3.5 h-3.5 text-yorumi-muted shrink-0" />
                           </a>
@@ -1868,11 +1871,11 @@ function App() {
                 {
                   id: 'ios',
                   group: 'mobile' as const,
-                  name: 'iOS (Beta)',
+                  name: 'iOS (v5.0.9 Beta)',
                   subtitle: 'iPhone & iPad via SideStore',
                   icon: <AppleIcon className="w-6 h-6 text-yorumi-main" />,
                   cta: 'Download .ipa',
-                  href: releaseDownloadUrl('Yorumi.ipa'),
+                  href: IOS_DOWNLOAD_URL,
                   secondaryLabel: 'How to install',
                   onSecondaryClick: () => setIsIosInstallModalOpen(true),
                   primary: false,
@@ -1941,7 +1944,7 @@ function App() {
                   What&apos;s new in {RELEASE_TAG}
                 </h2>
                 <p className="text-sm text-yorumi-muted leading-relaxed">
-                  Collapsible frosted-glass Tablet Navigation Rail, unsigned iOS (.ipa) beta with SideStore support, Anime/Manga/LN update notifications, faster alternative-title search, batch download picker on Desktop &amp; Tablet, and Explore watch-page fixes.
+                  Android moves to Tauri. Choose a reading source for each manga or light novel, recover missing library entries from downloads, and pick up where you left off with See all in Continue Watching.
                 </p>
               </div>
               <button
@@ -2247,7 +2250,7 @@ function App() {
 
             <div className="mt-5 grid grid-cols-2 gap-2.5">
               <a
-                href={releaseDownloadUrl('Yorumi.ipa')}
+                href={IOS_DOWNLOAD_URL}
                 onClick={() => setIsIosInstallModalOpen(false)}
                 className="h-11 rounded-full bg-white/[0.10] hover:bg-white/[0.16] active:scale-[0.98] text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all"
               >

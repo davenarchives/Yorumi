@@ -2,22 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getHomeSeason } from '../src/utils/animeSeason';
 
-test('the home lineup rolls over in December and uses the premiere year', () => {
-    assert.equal(getHomeSeason(new Date(2026, 10, 30)).label, 'Fall 2026');
-    const winter = getHomeSeason(new Date(2026, 11, 1));
-    assert.equal(winter.label, 'Winter 2027');
-    assert.equal(winter.start, '2027-01-01');
-    assert.equal(winter.end, '2027-03-31');
-    assert.deepEqual(getHomeSeason(new Date(2027, 0, 1)), winter);
-});
-
-test('home season labels and release windows change together', () => {
-    for (const [month, season, start] of [
-        [2, 'SPRING', '04'], [5, 'SUMMER', '07'], [8, 'FALL', '10'],
-    ] as const) {
-        const current = getHomeSeason(new Date(2027, month, 1));
-        assert.equal(current.season, season);
-        assert.equal(current.start, `2027-${start}-01`);
-        assert.notEqual(current.key, getHomeSeason(new Date(2027, month, 0)).key);
+test('airing stays on the current quarter through the last local day', () => {
+    for (const year of [2026, 2027, 2028]) {
+        for (const [index, label] of ['Winter', 'Spring', 'Summer', 'Fall'].entries()) {
+            const first = new Date(year, index * 3, 1);
+            const season = getHomeSeason(first);
+            assert.equal(season.label, label);
+            assert.equal(season.key, `${label.toUpperCase()}-${year}`);
+            assert.equal(season.start, `${year}-${['01', '04', '07', '10'][index]}-01`);
+            assert.equal(season.end, `${year}-${['03-31', '06-30', '09-30', '12-31'][index]}`);
+            assert.notEqual(getHomeSeason(new Date(first.getTime() - 1)).key, season.key);
+            assert.deepEqual(getHomeSeason(new Date(year, index * 3 + 3, 0, 23, 59, 59)), season);
+        }
     }
 });

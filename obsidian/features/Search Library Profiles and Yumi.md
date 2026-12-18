@@ -37,3 +37,7 @@ source_paths:
 
 - Frontend recommendation/chat UI calls backend `/api/chat/yumi`.
 - Backend model access uses server environment variables; never expose model keys in frontend code or this vault.
+
+## v5.1 preview
+
+Search previews, downloaded entries and library rows use src/utils/seriesIdentity.ts within a single format. Prefer stable IDs and preserve distinct numeric catalog entries even if titles match.

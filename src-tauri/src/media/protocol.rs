@@ -12,7 +12,7 @@ fn to_tauri_response(res: MediaProxyResponse) -> Response<Vec<u8>> {
         builder = builder.header(k, v);
     }
     let body = res.body;
-    builder.body(body.clone()).unwrap_or_else(|_| Response::new(body))
+    builder.body(body).unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
 fn serve_local_file(uri_str: &str, client_range: Option<&str>) -> Response<Vec<u8>> {
@@ -44,7 +44,14 @@ fn serve_local_file(uri_str: &str, client_range: Option<&str>) -> Response<Vec<u
         .and_then(|e| e.to_str())
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
-    if !matches!(ext.as_str(), "mp4" | "ts" | "mkv" | "webm" | "vtt" | "srt" | "m3u8") {
+    let is_page = matches!(ext.as_str(), "jpg" | "jpeg" | "webp" | "png");
+    if is_page && !path.canonicalize().is_ok_and(|p| {
+        cfg!(target_os = "android") && p.to_string_lossy().contains("/Yorumi/Manga/")
+    }) {
+        return Response::builder().status(StatusCode::FORBIDDEN)
+            .body(Vec::new()).unwrap_or_else(|_| Response::new(Vec::new()));
+    }
+    if !matches!(ext.as_str(), "mp4" | "ts" | "mkv" | "webm" | "vtt" | "srt" | "m3u8" | "jpg" | "jpeg" | "png" | "webp") {
         return Response::builder()
             .status(StatusCode::FORBIDDEN)
             .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
@@ -69,6 +76,9 @@ fn serve_local_file(uri_str: &str, client_range: Option<&str>) -> Response<Vec<u
     };
 
     let content_type = match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "png" => "image/png",
         "ts" => "video/mp2t",
         "webm" => "video/webm",
         "mkv" => "video/x-matroska",
@@ -77,6 +87,11 @@ fn serve_local_file(uri_str: &str, client_range: Option<&str>) -> Response<Vec<u
         _ => "video/mp4",
     };
 
+    // WebView may issue an unbounded first request or a huge explicit range.
+    // A mobile response must fit in memory on both sides of the native bridge.
+    let max_chunk = 8 * 1024 * 1024;
+    let mobile_video = cfg!(mobile) && matches!(ext.as_str(), "mp4" | "mkv" | "webm");
+    let client_range = client_range.or_else(|| (mobile_video && file_size > max_chunk).then_some("bytes=0-"));
     if let Some(range_header) = client_range {
         if let Some(spec) = range_header.strip_prefix("bytes=") {
             let mut parts = spec.split('-');
@@ -85,13 +100,16 @@ fn serve_local_file(uri_str: &str, client_range: Option<&str>) -> Response<Vec<u
 
             if let Ok(start) = start_str.parse::<u64>() {
                 if start < file_size {
-                    let max_chunk = 8 * 1024 * 1024; // Cap per-range chunk at 8 MB for smooth seeking
                     let requested_end = end_str
                         .parse::<u64>()
                         .ok()
                         .map(|e| e.min(file_size.saturating_sub(1)))
                         .unwrap_or_else(|| (start + max_chunk - 1).min(file_size.saturating_sub(1)));
-                    let end = requested_end.max(start);
+                    let end = if mobile_video {
+                        requested_end.max(start).min(start.saturating_add(max_chunk - 1))
+                    } else {
+                        requested_end.max(start)
+                    };
                     let length = (end - start + 1) as usize;
                     let mut buf = vec![0u8; length];
                     if file.seek(SeekFrom::Start(start)).is_ok() && file.read_exact(&mut buf).is_ok() {
@@ -113,6 +131,12 @@ fn serve_local_file(uri_str: &str, client_range: Option<&str>) -> Response<Vec<u
         }
     }
 
+    if mobile_video && file_size > max_chunk {
+        return Response::builder()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::CONTENT_RANGE, format!("bytes */{}", file_size))
+            .body(Vec::new()).unwrap_or_else(|_| Response::new(Vec::new()));
+    }
     let mut buf = Vec::with_capacity(file_size.min(64 * 1024 * 1024) as usize);
     if file.read_to_end(&mut buf).is_err() {
         return Response::builder()

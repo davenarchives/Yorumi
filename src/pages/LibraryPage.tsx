@@ -1,3 +1,4 @@
+import { uniqueSeries, sameSeries } from '../utils/seriesIdentity';
 import { matchesSearchTitle } from '../utils/searchIntelligence';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -78,7 +79,8 @@ const LIBRARY_TAB_LABELS: Record<LibraryTab, string> = {
 const normalizeLibraryTitle = (title: string) => title
     .normalize('NFKD')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\p{M}/gu, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 
 const getAnimeRouteId = (item: WatchListItem) => {
@@ -412,8 +414,8 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
         });
         return [...entries.values()].sort((a, b) => b.addedAt - a.addedAt);
     }, [watchList]);
-    const filteredReadList = useMemo(() => readList, [readList]);
-    const filteredLNList = useMemo(() => lnReadList, [lnReadList]);
+    const filteredReadList = useMemo(() => uniqueSeries(readList), [readList]);
+    const filteredLNList = useMemo(() => uniqueSeries(lnReadList), [lnReadList]);
 
     const mobileLibraryItems = useMemo<MobileLibraryItem[]>(() => {
         const items = new Map<string, MobileLibraryItem>();
@@ -506,7 +508,7 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
             animeDownloadGroups.forEach((group, key) => {
                 const first = group[0];
                 if (!first) return;
-                const existing = items.get(key) || [...items.values()].find((item) => item.title.toLowerCase() === first.animeTitle.toLowerCase());
+                const existing = items.get(key) || [...items.values()].find((item) => sameSeries(item, { id: key, title: first.animeTitle }));
                 const existingAnime = existing?.state?.anime as Record<string, unknown> | undefined;
                 const offlineMeta = downloadService.getOfflineAnimeMetadata(key, first.animeTitle, getStoredAnilistId(key) || undefined);
                 const bestImage = existing?.image || offlineMeta?.poster || first.animeImage;
@@ -564,12 +566,12 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
             mangaDownloadGroups.forEach((group, key) => {
                 const first = group[0];
                 if (!first) return;
-                const existing = items.get(key) || [...items.values()].find((item) => item.title.toLowerCase() === first.mangaTitle.toLowerCase());
+                const existing = items.get(key) || [...items.values()].find((item) => sameSeries(item, { id: key, title: first.mangaTitle }));
                 const existingManga = existing?.state?.manga as Record<string, unknown> | undefined;
                 items.set(existing?.id || key, {
                     ...(existing || {}), id: existing?.id || key, title: first.mangaTitle, image: existing?.image || first.mangaImage,
                     count: isOffline ? group.length : existing?.count, route: existing?.route || `/manga/details/${encodeURIComponent(key)}`,
-                    state: { ...(existing?.state || {}), fromDownloads: isOffline, manga: { ...(existingManga || {}), id: existingManga?.id || key, mal_id: existingManga?.mal_id || key, scraper_id: existingManga?.scraper_id || key, title: first.mangaTitle, title_english: first.mangaTitle, images: { jpg: { image_url: existing?.image || first.mangaImage, large_image_url: existing?.image || first.mangaImage } } } },
+                    state: { ...(existing?.state || {}), fromDownloads: isOffline, manga: { ...(existingManga || {}), id: existingManga?.id || key, mal_id: existingManga?.mal_id || key, scraper_id: existingManga?.scraper_id || (/^\d+$/.test(key) ? undefined : key), title: first.mangaTitle, title_english: first.mangaTitle, images: { jpg: { image_url: existing?.image || first.mangaImage, large_image_url: existing?.image || first.mangaImage } } } },
                 });
             });
         } else {
@@ -589,12 +591,12 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
             lnDownloadGroups.forEach((group, key) => {
                 const first = group[0];
                 if (!first) return;
-                const existing = items.get(key) || [...items.values()].find((item) => item.title.toLowerCase() === first.novelTitle.toLowerCase());
+                const existing = items.get(key) || [...items.values()].find((item) => sameSeries(item, { id: key, title: first.novelTitle }));
                 const existingLN = existing?.state?.ln as Record<string, unknown> | undefined;
                 items.set(existing?.id || key, {
                     ...(existing || {}), id: existing?.id || key, title: first.novelTitle, image: existing?.image || first.novelImage,
                     count: isOffline ? group.length : existing?.count, route: existing?.route || `/ln/details/${encodeURIComponent(key)}`,
-                    state: { ...(existing?.state || {}), fromDownloads: isOffline, downloadedChapters: group, ln: { ...(existingLN || {}), id: existingLN?.id || key, mal_id: existingLN?.mal_id || key, scraper_id: existingLN?.scraper_id || key, title: first.novelTitle, title_english: first.novelTitle, images: { jpg: { image_url: existing?.image || first.novelImage, large_image_url: existing?.image || first.novelImage } }, type: 'NOVEL' } },
+                    state: { ...(existing?.state || {}), fromDownloads: isOffline, downloadedChapters: group, ln: { ...(existingLN || {}), id: existingLN?.id || key, mal_id: existingLN?.mal_id || key, scraper_id: existingLN?.scraper_id || (key.includes(':') ? key : undefined), title: first.novelTitle, title_english: first.novelTitle, images: { jpg: { image_url: existing?.image || first.novelImage, large_image_url: existing?.image || first.novelImage } }, type: 'NOVEL' } },
                 });
             });
         }
@@ -676,7 +678,7 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
         const episodeHistory = storage.getEpisodeHistory();
         const chapterHistory = storage.getChapterHistory();
 
-        return [...items.values()].map((item) => {
+        return uniqueSeries([...items.values()]).map((item) => {
             const normalizedTitle = normalizeLibraryTitle(item.title);
             if (activeTab === 'anime') {
                 const progress = filteredWatching.find((entry) => String(entry.animeId) === item.id || normalizeLibraryTitle(entry.animeTitle) === normalizedTitle);

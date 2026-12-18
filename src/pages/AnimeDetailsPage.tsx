@@ -564,11 +564,12 @@ function AnimeDetailsPageContent({
     }, [animeHook.handleAnimeClick]);
 
     useEffect(() => {
+        if (isEmbedded) return;
         const onScroll = () => setCompactToolbar(window.scrollY > 96);
         onScroll();
         window.addEventListener('scroll', onScroll, { passive: true });
         return () => window.removeEventListener('scroll', onScroll);
-    }, []);
+    }, [isEmbedded]);
 
     useEffect(() => {
         const title =
@@ -2163,7 +2164,12 @@ function AnimeDetailsPageContent({
     const displayDetailsBackdrop = detailsBackdrop ? getDisplayImageUrl(detailsBackdrop) : null;
 
     return (
-        <div className="anime-details-page relative z-[2] min-h-screen bg-[#070707] pb-20 overflow-x-hidden">
+        // The transformed Explore panel contains fixed elements. Scroll its child
+        // so the ambient layer stays behind the hero for the entire swipe sheet.
+        <div
+            className={`anime-details-page relative z-[2] bg-[#070707] pb-20 overflow-x-hidden ${isEmbedded ? 'h-full overflow-y-auto overscroll-contain' : 'min-h-screen'}`}
+            onScroll={isEmbedded ? event => setCompactToolbar(event.currentTarget.scrollTop > 96) : undefined}
+        >
             {/* Ambient Mood Background Layer (Vivarium-style moodBg) */}
             {displayDetailsBackdrop && (
                 <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden select-none" aria-hidden="true">

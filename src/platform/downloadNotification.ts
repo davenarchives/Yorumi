@@ -1,3 +1,4 @@
+import { androidModule, tauriAndroid } from './tauri/android';
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { getRuntimePlatform } from './runtime';
 
@@ -36,7 +37,7 @@ type DownloadNotificationPlugin = {
     ): Promise<PluginListenerHandle>;
 };
 
-const NativeDownloadNotification = registerPlugin<DownloadNotificationPlugin>('DownloadNotification');
+const NativeDownloadNotification = tauriAndroid() ? androidModule<DownloadNotificationPlugin>() : registerPlugin<DownloadNotificationPlugin>('DownloadNotification');
 
 const isAndroid = () => getRuntimePlatform() === 'android';
 

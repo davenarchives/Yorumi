@@ -1,3 +1,4 @@
+import { androidModule, tauriAndroid } from './tauri/android';
 import { registerPlugin } from '@capacitor/core';
 import { isNativeMobile } from './runtime';
 
@@ -20,7 +21,7 @@ interface YorumiNativeBridge {
 const getTauriBridge = (): YorumiNativeBridge | null =>
     (window as unknown as { YorumiNative?: YorumiNativeBridge }).YorumiNative ?? null;
 
-const ImmersiveMode = registerPlugin<ImmersiveModePlugin>('ImmersiveMode');
+const ImmersiveMode = tauriAndroid() ? androidModule<ImmersiveModePlugin>() : registerPlugin<ImmersiveModePlugin>('ImmersiveMode');
 
 export const enterImmersiveMode = async () => {
     if (!isNativeMobile()) return;

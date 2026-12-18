@@ -1,4 +1,5 @@
-import { ArrowLeft, Heart } from 'lucide-react';
+import CatalogBackButton from '../components/ui/CatalogBackButton';
+import { Heart } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AnimeCard from '../features/anime/components/AnimeCard';
@@ -45,15 +46,7 @@ export default function FavoriteAnimePage() {
     return (
         <div className="min-h-screen bg-[#07090d] pt-24 pb-12">
             <div className="max-w-[1400px] mx-auto px-4 md:px-8">
-                <div className="flex items-center gap-4 mb-8">
-                    <button
-                        onClick={() => navigate('/profile?tab=anime-overview')}
-                        className="p-2 rounded-full bg-white/5 hover:bg-white/10 transition-colors"
-                    >
-                        <ArrowLeft className="w-5 h-5 text-white" />
-                    </button>
-                    <h1 className="text-2xl font-black text-white tracking-wide uppercase">Favorite Animes</h1>
-                </div>
+                <CatalogBackButton onBack={() => navigate('/profile?tab=anime-overview')}>Favorite Animes</CatalogBackButton>
 
                 {loading ? (
                     <div className="text-gray-400">Loading favorites...</div>

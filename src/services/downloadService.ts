@@ -208,7 +208,7 @@ const deleteOfflineSubtitlesForKey = (key: string) => {
 };
 
 const buildTauriLocalFileUrl = (filePath: string): string => {
-    const isWindows = typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent);
+    const isWindows = typeof navigator !== 'undefined' && /windows|android/i.test(navigator.userAgent);
     const origin = isWindows ? 'http://yorumi-media.localhost' : 'yorumi-media://localhost';
     return `${origin}/local-file?path=${encodeURIComponent(filePath)}`;
 };
@@ -334,7 +334,7 @@ export function isDownloadAnimeIdMatch(
     return false;
 }
 
-function hasUsableDownloadedMedia(downloaded: DownloadedEpisode): boolean {
+export function hasUsableDownloadedMedia(downloaded: DownloadedEpisode): boolean {
     if (downloaded.videoBlob) return downloaded.videoBlob.size > 0;
     if (!downloaded.filePath) return false;
     if (/\.tmp(?:\.ts)?$/i.test(downloaded.filePath)) {
@@ -374,7 +374,7 @@ async function persistSubtitleTracks(subtitles?: SubtitleTrack[], referer?: stri
             }
             if (!text.trim() && isTauri() && /^https?:\/\//i.test(targetSubUrl)) {
                 try {
-                    const isWindows = typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent);
+                    const isWindows = typeof navigator !== 'undefined' && /windows|android/i.test(navigator.userAgent);
                     const origin = isWindows ? 'http://yorumi-media.localhost' : 'yorumi-media://localhost';
                     const proxied = `${origin}/stream?url=${encodeURIComponent(targetSubUrl)}${targetReferer ? `&referer=${encodeURIComponent(targetReferer)}` : ''}`;
                     const response = await fetch(proxied, { signal: AbortSignal.timeout(8000) });
@@ -903,7 +903,7 @@ export const downloadService = {
 
     async isEpisodeDownloaded(animeId: string, episodeNumber: number, title?: string, anilistId?: number | string): Promise<boolean> {
         const ep = await this.getDownload(animeId, episodeNumber, title, anilistId);
-        return Boolean(ep && ((ep.filePath && (ep.fileSize || 0) > 0) || (ep.videoBlob && ep.videoBlob.size > 0)));
+        return Boolean(ep && hasUsableDownloadedMedia(ep));
     },
 
     async saveDownload(episode: DownloadedEpisode): Promise<void> {
@@ -976,10 +976,12 @@ export const downloadService = {
         // On Android the subtitle fetch can overlap the video transfer. Capture
         // failures in the helper and only persist finished tracks with the file.
         const subtitleRequest = persistSubtitleTracks(params.subtitles, nativeTarget.referer);
-        const offlineSubtitles = isAndroidDownloadStorageAvailable() && !isTauri() ? undefined : await subtitleRequest;
+        const offlineSubtitles = isAndroidDownloadStorageAvailable() ? undefined : await subtitleRequest;
         const downloadableParams = { ...params, subtitles: offlineSubtitles };
 
-        if (isTauri()) {
+        // Android MediaMuxer retains resumable HLS, pause/cancel and the old file catalog.
+        // Tauri serves those files through the Rust media protocol.
+        if (isTauri() && !isAndroidDownloadStorageAvailable()) {
             const targetId = String(params.animeId).trim();
             const epNum = Number(params.episodeNumber);
             const subKey = `${targetId}_ep_${epNum}`;

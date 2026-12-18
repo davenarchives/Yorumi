@@ -1,4 +1,5 @@
-import { ArrowLeft, BookOpen } from 'lucide-react';
+import CatalogBackButton from '../components/ui/CatalogBackButton';
+import { BookOpen } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import MangaCard from '../features/manga/components/MangaCard';
@@ -113,15 +114,7 @@ export default function MangaReadListPage() {
     return (
         <div className="min-h-screen bg-[#07090d] pt-24 pb-12">
             <div className="max-w-[1400px] mx-auto px-4 md:px-8">
-                <div className="flex items-center gap-4 mb-8">
-                    <button
-                        onClick={() => navigate('/profile?tab=manga-overview')}
-                        className="p-2 rounded-full bg-white/5 hover:bg-white/10 transition-colors"
-                    >
-                        <ArrowLeft className="w-5 h-5 text-white" />
-                    </button>
-                    <h1 className="text-2xl font-black text-white tracking-wide uppercase">Read List</h1>
-                </div>
+                <CatalogBackButton onBack={() => navigate('/profile?tab=manga-overview')}>Read List</CatalogBackButton>
 
                 {!loading && readList.length > 0 && (
                     <div className="mb-8 flex flex-wrap gap-3">

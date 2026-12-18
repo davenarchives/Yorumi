@@ -318,6 +318,7 @@ export default function AnimeDashboard({
                     <div className="mb-10">
                         <ContinueWatching
                             title="Continue Watching"
+                            onSeeAll={() => navigate('/anime/continue-watching')}
                             items={continueWatchingList}
                             onRemove={onRemoveHistory || (() => {})}
                             onWatchClick={(anime, ep, start) => onWatchClick(anime, ep, start)}
@@ -356,13 +357,16 @@ export default function AnimeDashboard({
                         <DeferredSection name="anime-season">
                             <AnimeLandscapeCarousel
                                 title={`Airing ${currentSeason.label}`}
-                                animeList={popularSeason}
+                                animeList={popularSeason.filter(item =>
+                                    item.status === 'RELEASING' && item.year === currentSeason.year &&
+                                    item.season?.toUpperCase() === currentSeason.season
+                                )}
                                 isLoading={popularSeasonLoading}
                                 columns={3}
                                 onAnimeClick={onAnimeClick}
                                 onWatchClick={(anime) => onWatchClick(anime, 1)}
                                 onMouseEnter={onAnimeHover}
-                                onSeeAll={() => navigate(`/anime/browse?tab=popular&season=${currentSeason.season}&year=${currentSeason.year}`)}
+                                onSeeAll={() => navigate(`/anime/browse?tab=popular&season=${currentSeason.season}&year=${currentSeason.year}&status=RELEASING`)}
                             />
                         </DeferredSection>
 

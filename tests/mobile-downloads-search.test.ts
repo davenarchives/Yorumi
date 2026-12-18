@@ -33,8 +33,11 @@ test('downloads add one entry per library and preserve existing progress', () =>
     for (const kind of ['anime', 'manga', 'ln'] as const) {
         addDownloadedSeries(kind, 32, 'First', 'cover');
         addDownloadedSeries(kind, '32', 'Changed', 'replacement');
+        addDownloadedSeries(kind, 'provider-first', 'FIRST!', 'replacement');
+        addDownloadedSeries(kind, 'provider-first', 'First', 'replacement');
         addDownloadedSeries(kind, 'vault-private', 'Private', '');
     }
+    addDownloadedSeries('manga', 'manga-32', 'Alternative translation', 'replacement', 32);
     assert.equal(storage.getWatchList()[0].status, 'plan_to_watch');
     assert.equal(storage.getReadList()[0].status, 'plan_to_read');
     for (const list of [storage.getWatchList(), storage.getReadList(), readLNReadList()]) {

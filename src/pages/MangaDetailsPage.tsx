@@ -1,3 +1,6 @@
+import { isTauri } from '../platform/runtime';
+import ReadingSourceSelect, { ReadingSourceError } from '../components/ui/ReadingSourceSelect';
+import { useReadingSource } from '../hooks/useReadingSource';
 import { supportsReadingExports } from '../platform/tauri/readingExports';
 import { getPrimaryMangaAuthor } from '../utils/mangaAuthor';
 import { useCallback, useEffect, useState, useMemo } from 'react';
@@ -269,6 +272,7 @@ const ChapterList = ({
 
 export default function MangaDetailsPage() {
     const { id } = useParams<{ id: string }>();
+    const [sourceChoice, setSourceChoice] = useReadingSource('manga', id);
     const navigate = useNavigate();
     const location = useLocation();
     const routeManga = (location.state as { manga?: Manga } | null)?.manga ?? null;
@@ -516,7 +520,7 @@ export default function MangaDetailsPage() {
             console.log(`[MangaDetailsPage] Fetching details for ID: ${id}`);
             fetchMangaDetails(id, routeManga);
         }
-    }, [id, routeManga, fetchMangaDetails]);
+    }, [id, routeManga, fetchMangaDetails, sourceChoice]);
 
     console.log('[MangaDetailsPage] Rendered with ID:', id);
 
@@ -634,7 +638,7 @@ export default function MangaDetailsPage() {
                     genres={displayManga.genres?.map((genre) => genre.name)}
                     inList={isInReadList(mangaId)}
                     inFavorites={isFavoriteManga(mangaId)}
-                    loading={mangaChaptersLoading}
+                    loading={mangaChaptersLoading && !hasReadableChapters}
                     canRead={effectiveChapters.length > 0}
                     readLabel="Read"
                     onRead={() => {
@@ -659,7 +663,7 @@ export default function MangaDetailsPage() {
                 />
                 <div className="relative z-10 mt-6 w-full">
                     {/* Section Tabs Row (below poster, before chapters) */}
-                    <div className="flex items-center gap-7 pt-2 pb-1">
+                    <div className="flex items-center gap-3 whitespace-nowrap pt-2 pb-1 min-[360px]:gap-5 sm:gap-7">
                         {(
                             [
                                 { key: 'chapters', label: 'Chapters' },
@@ -672,7 +676,7 @@ export default function MangaDetailsPage() {
                                     key={tab.key}
                                     type="button"
                                     onClick={() => setActiveSectionTab(tab.key)}
-                                    className={`text-[15px] font-extrabold transition-colors border-0 outline-none focus:outline-none cursor-pointer ${
+                                    className={`text-[13px] min-[360px]:text-[15px] font-extrabold transition-colors border-0 cursor-pointer ${
                                         isActive ? 'text-white' : 'text-white/50 hover:text-white/85'
                                     }`}
                                 >
@@ -680,11 +684,16 @@ export default function MangaDetailsPage() {
                                 </button>
                             );
                         })}
+                        {isTauri() && !id?.startsWith('vault') && <ReadingSourceSelect kind="manga" selected={sourceChoice}
+                            active={mangaChapters[0]?.provider} onChange={setSourceChoice} />}
                     </div>
 
                     {/* Chapters Section */}
                     <div id="chapters-section" className={`pt-2 ${activeSectionTab === 'chapters' ? 'block' : 'hidden'}`}>
-                        {mangaChaptersLoading ? (
+                        {isTauri() && !id?.startsWith('vault') && !mangaChaptersLoading && !mangaChapters.length && <ReadingSourceError selected={sourceChoice} />}
+                        {isTauri() && !mangaChaptersLoading && !mangaChapters.length && hasReadableChapters &&
+                            <p role="status" className="mb-3 text-sm text-white/70">Source unavailable. Showing saved chapters.</p>}
+                        {mangaChaptersLoading && !hasReadableChapters ? (
                             <div className="mt-4 bg-transparent p-0 animate-pulse">
                                 <div className="flex items-center justify-between gap-4 mb-6">
                                     <div className="h-7 w-32 bg-white/10 rounded-lg" />
@@ -707,7 +716,7 @@ export default function MangaDetailsPage() {
                             </div>
                         ) : effectiveChapters.length > 0 ? (
                             <>
-                            {displayManga.readingProvider === 'mangadex' && <p className="mb-3 text-sm text-white/70">Showing available English chapters from MangaDex; some chapters may be unavailable.</p>}
+                            {['dex', 'mangadex'].includes(displayManga.readingProvider || '') && <p className="mb-3 text-sm text-white/70">Denji only lists hosted English chapters. Some chapters may be missing.</p>}
                             <ChapterList
                                 chapters={effectiveChapters}
                                 readChapters={effectiveReadChapters}
@@ -750,11 +759,11 @@ export default function MangaDetailsPage() {
                                 }
                             />
                             </>
-                        ) : (
+                        ) : isTauri() && sourceChoice !== 'auto' ? null : (
                             <div className="text-gray-500 text-center py-4 space-y-2">
                                 <div>
                                     {hasResolvedChapterSource
-                                        ? `No readable chapters were returned from ${String(displayManga?.scraper_id).startsWith('vault:') ? 'Toonily' : 'MangaKatana'}.`
+                                        ? `No readable chapters were returned from ${String(displayManga?.scraper_id).startsWith('vault:') ? 'Toonily' : 'the selected source'}.`
                                         : 'Chapter source for this title was not resolved yet.'}
                                 </div>
                                 {!hasResolvedChapterSource && metadataChapterCount > 0 && (

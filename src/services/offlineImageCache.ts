@@ -8,7 +8,7 @@ const IDB_STORE = 'images';
 const IDB_VERSION = 1;
 
 const buildTauriImageProxyUrl = (rawUrl: string, referer?: string): string => {
-    const isWindows = typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent);
+    const isWindows = typeof navigator !== 'undefined' && /windows|android/i.test(navigator.userAgent);
     const origin = isWindows ? 'http://yorumi-media.localhost' : 'yorumi-media://localhost';
     const refParam = referer ? `&referer=${encodeURIComponent(referer)}` : '';
     return `${origin}/stream?url=${encodeURIComponent(rawUrl)}${refParam}`;

@@ -22,6 +22,16 @@ const STUDIOS: StudioItem[] = [
         ),
     },
     {
+        name: 'Studio Ghibli',
+        bgColor: '#a6def4',
+        renderLogo: () => (
+            <div className="select-none text-center font-serif leading-none text-[#123952]" aria-hidden="true">
+                <div className="text-[12px] font-semibold tracking-[0.18em]">スタジオジブリ</div>
+                <div className="mt-1 border-t border-current pt-1 text-[20px] font-bold tracking-tight">STUDIO GHIBLI</div>
+            </div>
+        ),
+    },
+    {
         name: 'WIT Studio',
         bgColor: '#dee8d8',
         renderLogo: () => (

@@ -24,6 +24,7 @@ import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type { DesktopSubpageId } from '../components/layout/MobileMenuDrawer';
 
 const AnimeFormatPage = lazy(() => import('../pages/AnimeFormatPage'));
+const AnimeStudiosPage = lazy(() => import('../pages/AnimeStudiosPage'));
 const AnimeStudioPage = lazy(() => import('../pages/AnimeStudioPage'));
 const ContinueWatchingPage = lazy(() => import('../pages/ContinueWatchingPage'));
 const FavoriteAnimePage = lazy(() => import('../pages/FavoriteAnimePage'));
@@ -252,6 +253,7 @@ export function AppRoutes() {
                     <Route path="/anime/ona" element={<AnimeFormatPage />} />
                     <Route path="/anime/specials" element={<AnimeFormatPage />} />
                     <Route path="/anime/details/:id" element={<AnimeDetailsPage />} />
+                    <Route path="/anime/studios" element={<AnimeStudiosPage />} />
                     <Route path="/anime/studio/:name" element={<AnimeStudioPage />} />
 
                     <Route path="/manga" element={<MangaPage />} />

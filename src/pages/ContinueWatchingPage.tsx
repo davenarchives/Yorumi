@@ -12,7 +12,7 @@ export default function ContinueWatchingPage() {
                 <ContinueWatching
                     items={continueWatchingList}
                     variant="page"
-                    onBack={() => navigate('/profile?tab=anime-overview')}
+                    onBack={() => window.history.state?.idx > 0 ? navigate(-1) : navigate('/', { replace: true })}
                     onRemove={(animeId) => removeFromHistory(animeId)}
                     onWatchClick={(anime: Anime, episodeNumber: number, startSeconds?: number) => {
                         const resume = Number.isFinite(startSeconds) ? Math.max(0, Math.floor(startSeconds || 0)) : 0;

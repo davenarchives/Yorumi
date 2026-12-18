@@ -1943,8 +1943,8 @@ export default function ExplorePage() {
             {peekAnime && createPortal(
                 <div
                     ref={peekPanelRef}
-                    className={`fixed inset-0 z-[2147483610] bg-[#070707] text-white will-change-transform md:hidden ${
-                        isDetailsSheetOpen ? 'overflow-y-auto pointer-events-auto' : 'overflow-hidden pointer-events-none'
+                    className={`fixed inset-0 z-[2147483610] overflow-hidden bg-[#070707] text-white will-change-transform md:hidden ${
+                        isDetailsSheetOpen ? 'pointer-events-auto' : 'pointer-events-none'
                     }`}
                     style={{
                         transform: isDetailsSheetOpen

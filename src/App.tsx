@@ -1,3 +1,4 @@
+import { androidCall, tauriAndroid } from './platform/tauri/android';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useEffect, useRef, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
@@ -159,7 +160,8 @@ function App() {
                 return;
             }
             if (path === '/') {
-                if (!isTauri()) void CapacitorApp.minimizeApp();
+                if (tauriAndroid()) void androidCall('minimize');
+                else if (!isTauri()) void CapacitorApp.minimizeApp();
                 return;
             }
             navigate(path.startsWith('/manga') ? '/manga' : path.startsWith('/ln') ? '/ln' : '/', { replace: true });

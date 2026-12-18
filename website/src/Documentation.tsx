@@ -95,6 +95,7 @@ const DOC_SECTIONS: DocSection[] = [
     title: 'Changelogs',
     lede: 'Track Yorumi releases, new features, and fixes across desktop, Android and iOS.',
     subsections: [
+      { id: 'release-v5-1-0', label: 'v5.1.0' },
       { id: 'release-v5-0-9', label: 'v5.0.9' },
       { id: 'release-v5-0-8', label: 'v5.0.8' },
       { id: 'release-v5-0-7', label: 'v5.0.7' },
@@ -110,6 +111,22 @@ const DOC_SECTIONS: DocSection[] = [
 ];
 
 const CHANGELOG_ENTRIES = [
+  {
+    id: 'release-v5-1-0',
+    version: 'v5.1.0',
+    date: 'December 18, 2026',
+    summary: 'Android now runs on Tauri. Switch reading sources per title, recover missing library entries and open downloads offline.',
+    highlights: [
+      { title: 'Explore', body: 'Swipe left to see anime details. The poster fades into the background as you scroll through episodes.' },
+      { title: 'Reading sources', body: 'Tap the character name beside More like this. For manga, Zoro uses MangaKatana, Levi uses Comizy and Denji uses MangaDex. For novels, Maomao uses NovGo, Klein uses NovelBuddy and Violet uses NovelCool. Light novel Latest Updates shows recent AniList catalog edits. Manga Latest Updates comes from MangaKatana. Chapter availability depends on the provider. Picks are saved for each title. Saved NovelFire chapters keep their original IDs. Chapter numbering and availability may differ, so check the chapter title before switching or downloading.' },
+      { title: 'Mobile navigation', body: 'Browse, studio and list pages use a plain back arrow aligned with Search and Menu. Continue Watching has a compact title on smaller phones and See all opens the full list.' },
+      { title: 'Anime home', body: 'Open Studio Ghibli in Studios. Airing now shows ongoing titles from the current quarter. The heading changes in January, April, July and October.' },
+      { title: 'Updating Android', body: 'Install the signed APK over v5.0.9. Keep the app installed and leave its data intact. On first launch, Yorumi copies your settings, lists, history and download records. If interrupted, reopen the app and tap Retry if prompted. Yorumi Audit has separate storage.' },
+      { title: 'Offline access', body: 'Missing library entries are restored from completed downloads without resetting progress. Startup no longer waits for Google Fonts. Episodes with no recorded file size can play offline.' },
+      { title: 'iOS', body: 'The iOS beta remains on v5.0.9 while signed upgrades are tested.' },
+      { title: 'Library and search', body: 'Anime, manga and light novels match downloads to existing entries using catalog IDs, source IDs and title variants. Downloaded manga chapters stay visible while details refresh.' },
+    ],
+  },
   {
     id: 'release-v5-0-9',
     version: 'v5.0.9',
@@ -566,7 +583,7 @@ export const DocumentationGuide: React.FC<DocumentationGuideProps> = ({ activeTa
           <div id="native-apps" className="space-y-2">
             <h3 className="text-xl font-display font-bold text-yorumi-text">Native Apps</h3>
             <p className="text-sm sm:text-base text-yorumi-muted leading-relaxed">
-              Yorumi desktop runs on <strong className="text-yorumi-text">Tauri (Rust + React 19)</strong> and Android runs on <strong className="text-yorumi-text">Capacitor</strong>. Video playback, chapter fetching, and offline downloads run directly on your device without needing a separate server.
+              Yorumi desktop and Android use <strong className="text-yorumi-text">Tauri (Rust + React 19)</strong>. Android also uses native services for downloads, notifications and updates. Video playback, chapter fetching, and offline downloads run directly on your device without needing a separate server.
             </p>
           </div>
 

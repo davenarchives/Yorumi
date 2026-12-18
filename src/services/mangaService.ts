@@ -1,3 +1,5 @@
+import { preference, resolveReading } from './readingSources';
+import { comizyDetails, dexDetails, nativeMangaPages, type MangaSourceDetails } from '../platform/sources/reading';
 // API Service for Manga operations - Using AniList
 import type { Manga, MangaChapter } from '../types/manga';
 import { buildYorumiId } from '../utils/contentIdentity';
@@ -447,6 +449,9 @@ const enrichLocalManga = async (manga: Manga): Promise<HydratedManga> => {
     return request;
 };
 
+const unifiedKey = (id: string | number) =>
+    `manga-unified:v8:${String(id)}:${isTauri() ? preference('manga', String(id)) : 'default'}`;
+
 export const mangaService = {
     async getHomeSections(): Promise<MangaHomeSections> {
         if (mangaHomeSectionsPromise) return mangaHomeSectionsPromise;
@@ -493,7 +498,7 @@ export const mangaService = {
         }));
     },
     peekUnifiedMangaDetails(id: string | number) {
-        return getCached(`manga-unified:v7:${String(id)}`, DETAIL_CACHE_TTL) as Manga | null;
+        return getCached(unifiedKey(id), DETAIL_CACHE_TTL) as Manga | null;
     },
 
     peekTopManga(page: number = 1) {
@@ -846,7 +851,12 @@ export const mangaService = {
 
         const fetchOnce = async () => {
             let resultData;
-            if (USES_LOCAL_SOURCES && chapterUrl.includes('mangakatana.com')) {
+            if (isTauri() && /^https:\/\/(?:comizy\.io|mangadex\.org)\//i.test(chapterUrl)) {
+                const pages = await nativeMangaPages(chapterUrl);
+                resultData = { pages: await Promise.all(pages.map(async page => ({
+                    ...page, imageUrl: await createLocalMediaProxyUrl(page.imageUrl, chapterUrl),
+                }))) };
+            } else if (USES_LOCAL_SOURCES && chapterUrl.includes('mangakatana.com')) {
                 const pages = await mangaKatanaSource.getContent(chapterUrl);
                 resultData = { pages: isTauri() ? await Promise.all(pages.map(async (page) => ({
                     ...page, imageUrl: await createLocalMediaProxyUrl(page.imageUrl, chapterUrl),
@@ -1165,7 +1175,7 @@ export const mangaService = {
 
     // Unified details endpoint (supports AniList numeric IDs and scraper IDs)
     async getUnifiedMangaDetails(id: string | number, seedManga?: Partial<Manga> | null) {
-        const cacheKey = `manga-unified:v7:${String(id)}`;
+        const cacheKey = unifiedKey(id);
         const cached = getCached(cacheKey, DETAIL_CACHE_TTL);
         if (cached) return cached;
         if (inFlightRequests.has(cacheKey)) {
@@ -1173,8 +1183,62 @@ export const mangaService = {
         }
 
         if (USES_LOCAL_SOURCES) {
-            if (!/^\d+$/.test(String(id))) {
+            const numeric = /^\d+$/.test(String(id));
+            if (!numeric && (!isTauri() || String(id).startsWith('vault'))) {
                 return mangaService.getScraperMangaDetails(String(id));
+            }
+            if (isTauri()) {
+                const key = String(id);
+                const choice = preference('manga', key);
+                const request = (async () => {
+                    const direct = numeric ? null : mangaService.getScraperMangaDetails(key);
+                    const meta = numeric ? mangaService.getMangaDetails(id).then(r => r.data).catch(() => null) : direct;
+                    let enriched: Manga | null = null;
+                    void meta?.then(data => { enriched = data; });
+                    const seed = seedManga?.title ? seedManga : await meta;
+                    if (!seed) return null;
+                    const names = getMangaTitleCandidates(seed);
+                    const source = await resolveReading<MangaSourceDetails>('manga', key, choice, async provider => {
+                        if (provider === 'comizy') return comizyDetails(names);
+                        if (provider === 'dex') return dexDetails(names, numeric ? key : '');
+                        if (direct) {
+                            const data = await direct;
+                            return data && { id: key, title: data.title, chapters: qualifyMangaChapters(key, data.resolvedChapters || []) };
+                        }
+                        const exact = await resolveLocalMangaKatanaDetails(seed);
+                        if (exact) return exact;
+                        const full = await meta;
+                        return full && full !== seed ? resolveLocalMangaKatanaDetails(full, new Set(names.map(normalizeComparableTitle))) : null;
+                    });
+                    const base = enriched || (seedManga?.title && source ? seed : (await meta) || seed);
+                    const mapped = { ...base } as HydratedManga;
+                    if (!source) {
+                        mapped.resolvedChapters = [];
+                        mapped.scraper_id = undefined;
+                        mapped.readingProvider = undefined;
+                        return mapped;
+                    }
+                    const chapters = qualifyMangaChapters(source.id, source.chapters);
+                    const provider = chapters[0].provider || 'mangakatana';
+                    // Keep catalog and library identity stable when switching editions.
+                    mapped.scraper_id = provider === 'mangakatana' ? source.id : undefined;
+                    mapped.readingProvider = provider;
+                    mapped.resolvedChapters = chapters;
+                    mapped.chapters = chapters.length;
+                    mapped.mappingStatus = 'verified';
+                    chapterListCache.set(source.id, { data: { chapters }, timestamp: Date.now() });
+                    setCached(cacheKey, mapped);
+                    if (seedManga?.title) void meta?.then(full => {
+                        if (!full) return;
+                        const hydrated = { ...full, ...mapped, synopsis: full.synopsis || mapped.synopsis,
+                            genres: full.genres?.length ? full.genres : mapped.genres,
+                            authors: full.authors?.length ? full.authors : mapped.authors };
+                        setCached(cacheKey, hydrated);
+                    });
+                    return mapped;
+                })().finally(() => inFlightRequests.delete(cacheKey));
+                inFlightRequests.set(cacheKey, request);
+                return request;
             }
             const request = (async () => {
                 const triedNormalized = new Set<string>();

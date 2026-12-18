@@ -5,7 +5,7 @@ import { mangaService } from './mangaService';
 import { supportsReadingExports, exportMangaPage, deleteReadingExport } from '../platform/tauri/readingExports';
 import { API_BASE, API_ORIGIN } from '../config/api';
 import { createLocalMediaProxyUrl } from '../platform/localMediaProxy';
-import { isNativeMobile } from '../platform/runtime';
+import { isNativeMobile, isTauri } from '../platform/runtime';
 import { createDownloadIndex, downloadCovers } from './downloadIndex';
 import { cacheImage } from './offlineImageCache';
 import { cancelNativeDownload, deleteNativeDownload, downloadToNativeStorage, isAndroidDownloadStorageAvailable } from '../platform/nativeDownloadStorage';
@@ -18,7 +18,9 @@ export interface DownloadedMangaPage {
     filePath?: string;
 }
 
-const nativeFileUrl = (filePath: string) => `http://127.0.0.1:18765/file?path=${encodeURIComponent(filePath)}`;
+const nativeFileUrl = (filePath: string) => isTauri()
+    ? `http://yorumi-media.localhost/local-file?path=${encodeURIComponent(filePath)}`
+    : `http://127.0.0.1:18765/file?path=${encodeURIComponent(filePath)}`;
 
 export interface DownloadedMangaChapter {
     id: string; // Format: `${mangaId}_ch_${chapterId}`
@@ -84,6 +86,10 @@ function getDB(): Promise<IDBDatabase> {
 async function getProxiedImageUrl(rawUrl: string): Promise<string> {
     if (!rawUrl) return '';
     if (rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) return rawUrl;
+    if (isTauri() && isAndroidDownloadStorageAvailable() && /^https?:\/\/yorumi-media\.localhost\//i.test(rawUrl)) {
+        return new URL(rawUrl).searchParams.get('url') || rawUrl;
+    }
+    if (isTauri() && (isAndroidDownloadStorageAvailable() || rawUrl.startsWith('yorumi-media:') || rawUrl.startsWith('http://yorumi-media.localhost/'))) return rawUrl;
     if (isNativeMobile()) {
         if (/^https?:\/\/(?:127\.0\.0\.1|localhost):18765\//i.test(rawUrl)) return rawUrl;
         return createLocalMediaProxyUrl(rawUrl, 'https://mangakatana.com/');
@@ -244,6 +250,7 @@ export const mangaDownloadService = {
                     const result = await retryTransfer(() => downloadToNativeStorage({
                         operationId,
                         url: proxiedUrl,
+                        referer: params.chapter.url || 'https://mangakatana.com/',
                         relativePath: `Manga/${params.mangaId}/${params.chapter.id}/${String(page.pageNumber).padStart(3, '0')}.${extension}`,
                     }), params.signal);
                     totalBytes += result.fileSize;

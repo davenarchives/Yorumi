@@ -234,6 +234,7 @@ export default function DesktopTitleBar({ className = '', title }: DesktopTitleB
 
         if (path.startsWith('/manga')) return 'Manga';
         if (path.startsWith('/ln')) return 'Light Novels';
+        if (path === '/anime/studios') return 'Studios';
         if (path.startsWith('/anime/studio/')) return 'Studio Catalogue';
         if (path.startsWith('/genre/')) return 'Genre';
         if (path === '/menu/updates') return 'Updates';

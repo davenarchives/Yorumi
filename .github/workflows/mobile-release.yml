@@ -32,78 +32,56 @@ jobs:
           java-version: 21
           cache: gradle
 
-      - name: Install Dependencies
-        run: npm ci
-
-      - name: Configure Android Signing
-        id: android-signing
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - uses: android-actions/setup-android@v3
+      - name: Prepare Android toolchain
+        run: |
+          sdkmanager "ndk;27.1.12297006" "platforms;android-37.0" "build-tools;36.0.0"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: Build Tauri APK
+        run: npm run android:build:release
+      - name: Verify and sign the current build
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo 'Android signing secrets are not configured; using the bundled signed release APK.'
-            echo 'signed=false' >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk/universal/release -name '*-unsigned.apk' -print -quit)
+          test -s "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files"
+          grep -qx 'lib/arm64-v8a/libyorumi_lib.so' "$RUNNER_TEMP/apk-files"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          grep -F "package: name='com.yorumi.app'" "$RUNNER_TEMP/badging"
+          grep -F "versionName='$(node -p 'require("./package.json").version')'" "$RUNNER_TEMP/badging"
+          mkdir mobile-artifacts
+          if [[ -z "$KEYSTORE_BASE64" ]]; then
+            if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+              echo "::error::A signed Tauri APK is required for release."
+              exit 1
+            fi
+            cp "$apk" mobile-artifacts/unsigned.apk
             exit 0
           fi
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/app/yorumi-release.keystore
-          {
-            echo 'storeFile=yorumi-release.keystore'
-            echo "storePassword=$KEYSTORE_PASSWORD"
-            echo "keyAlias=$KEY_ALIAS"
-            echo "keyPassword=$KEY_PASSWORD"
-          } > android/key.properties
-          echo 'signed=true' >> "$GITHUB_OUTPUT"
-
-      - name: Build Signed Release APK
-        if: steps.android-signing.outputs.signed == 'true'
-        run: npm run android:build:release
-
-      - name: Validate Bundled Release APK
-        if: steps.android-signing.outputs.signed != 'true'
-        run: |
-          expected_version="$(node -p "require('./package.json').version")"
-          build_tools_dir="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-          actual_version="$("$build_tools_dir/aapt" dump badging release-assets/Yorumi.apk | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)"
-
-          "$build_tools_dir/apksigner" verify release-assets/Yorumi.apk
-
-          if [ "$actual_version" != "$expected_version" ]; then
-            echo "Bundled APK version $actual_version does not match package version $expected_version."
-            echo 'Refusing to publish a stale Android release asset.'
-            exit 1
-          fi
-
-      - name: Collect APK
-        env:
-          SIGNED: ${{ steps.android-signing.outputs.signed }}
-        run: |
-          mkdir -p mobile-artifacts
-          if [ "$SIGNED" = 'true' ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk "mobile-artifacts/Yorumi.apk"
-          else
-            cp "release-assets/Yorumi.apk" "mobile-artifacts/Yorumi.apk"
-          fi
-
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+          keystore="$RUNNER_TEMP/yorumi.keystore"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out mobile-artifacts/Yorumi.apk "$apk"
+          cert() { "$tools/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'; }
+          previous=$(cert release-assets/Yorumi.apk)
+          test -n "$previous" && test "$previous" = "$(cert mobile-artifacts/Yorumi.apk)" || exit 1
+      - uses: actions/upload-artifact@v4
         with:
-          name: Yorumi APK
+          name: Yorumi Android
           path: mobile-artifacts/*.apk
-
-      - name: Remove Superseded APK Asset
+      - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release delete-asset "${{ github.ref_name }}" 'Yorumi.apk' --yes || true
-
-      - name: Attach APK to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
         with:
-          body_path: RELEASE_NOTES_v5.0.9.md
-          files: mobile-artifacts/*.apk
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          files: mobile-artifacts/Yorumi.apk
+          fail_on_unmatched_files: true
+          body_path: RELEASE_NOTES_${{ github.ref_name }}.md

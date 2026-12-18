@@ -53,3 +53,9 @@ With real source parsers in Chromium and fixed synthetic HTML, a 600 ms primary 
 Real phone traces included a MangaKatana request over two seconds, AniList page calls around 300–620 ms and an AllNovelFull 404. No local optimization guarantees a provider response. The installed APK uses Capacitor. The Tauri mobile HTTP dispatch test exercises a mocked Rust command boundary, without timing a native Tauri binary.
 
 For regression checks run the tests in tests/mobile-sources.test.ts, tests/connectivity.test.ts and tests/anime-season.test.ts with tsx --test. Use isolated storage for cold fixtures. Never clear an audit phone's storage to simulate cold data.
+
+## v5.1 preview
+
+Use npm run android:audit for ARM64 Rust transport measurements. Record the app ID and version. The isolated debug package starts with independent caches.
+
+The transformed Explore panel stays fixed while its anime-details-page child scrolls. Check the ambient layer stays at the top of the viewport and the toolbar sticks when swiping into details.

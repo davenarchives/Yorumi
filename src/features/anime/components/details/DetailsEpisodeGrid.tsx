@@ -1,3 +1,4 @@
+import { isNativeDesktop } from '../../../../platform/runtime';
 import { memo, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { ArrowUpDown, Check, ChevronDown, Download, FolderOpen, Play } from 'lucide-react';
 import type { Episode, Anime } from '../../../../types/anime';
@@ -457,7 +458,7 @@ export default function DetailsEpisodeGrid({
     const [episodeSearch, setEpisodeSearch] = useState('');
     const [seasonMenuOpen, setSeasonMenuOpen] = useState(false);
     const seasonMenuRef = useRef<HTMLDivElement | null>(null);
-    const isDesktopApp = typeof window !== 'undefined' && Boolean('__TAURI_INTERNALS__' in window);
+    const isDesktopApp = isNativeDesktop();
 
     useEffect(() => {
         if (!seasonMenuOpen) return;

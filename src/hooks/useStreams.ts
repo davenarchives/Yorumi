@@ -5,7 +5,7 @@ import type { Episode } from '../types/anime';
 import type { StreamLink } from '../types/stream';
 import { animeService } from '../services/animeService';
 import { getStreamData, getMappedQuality } from '../utils/streamUtils';
-import { downloadService, isDownloadAnimeIdMatch, isDownloadTitleMatch } from '../services/downloadService';
+import { downloadService, hasUsableDownloadedMedia, isDownloadAnimeIdMatch, isDownloadTitleMatch } from '../services/downloadService';
 import { isNativeMobile } from '../platform/runtime';
 
 const getSourceKey = (stream: StreamLink) => {
@@ -191,11 +191,7 @@ export function useStreams(scraperSession: string | null, animeTitle?: string, a
                         });
                         if (fallback) offline = await downloadService.loadMedia(fallback);
                     }
-                    const hasOfflineMedia = Boolean(
-                        (offline?.filePath && (offline.fileSize || 0) > 0) ||
-                        (offline?.videoBlob && offline.videoBlob.size > 0)
-                    );
-                    if (offline && hasOfflineMedia) {
+                    if (offline && hasUsableDownloadedMedia(offline)) {
                         const resolved = await downloadService.getOfflineStream(offline);
                         if (resolved?.url) {
                             offlineStream = resolved;

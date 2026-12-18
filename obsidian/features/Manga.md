@@ -20,7 +20,7 @@ source_paths:
 
 - AniList supplies catalog/discovery metadata. Spotlight and details show one primary story author, with a source-credit fallback when roles are unavailable.
 - MangaKatana supplies readable details, chapters, and pages. Search paces `/?search=` queries (`book_name`), handles direct detail redirects by caching the full details/chapters and `.alt_name` aliases from the redirected HTML, and starts chapter resolution in parallel with AniList details when seed titles are available. Home carousels use AniList metadata directly instead of background-scraping MangaKatana on mount.
-- Browser/Electron normally use `/api/manga`; native mobile and Tauri use local source adapters. When MangaKatana fails, local details can match a title to available English MangaDex chapters; the UI notes that this list may be incomplete.
+- Browser/Electron normally use `/api/manga`; native mobile and Tauri use local source adapters. Tauri uses the shared reading source resolver for MangaKatana, Comizy and MangaDex. The MangaDex feed keeps hosted English chapters, excludes external links and collapses repeated volume/chapter numbers. Native chapter URLs flow through the same reader and download path. Latest Updates keeps MangaKatana hot updates for the carousel and its latest feed for pagination. The three dropdown names are Zoro (MangaKatana), Levi (Comizy) and Denji (MangaDex). See [[decisions/Reading source identity]].
 - Reader state, reading history, downloads, and offline page blobs are separate concerns. Desktop reader overlays begin below the title bar; Tauri fetches MangaKatana page images through its local media proxy with the chapter referer and does not cache empty chapter responses.
 
 ## Flow

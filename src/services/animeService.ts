@@ -729,8 +729,8 @@ export const animeService = {
         inFlightRequests.set(cacheKey, request);
         return request;
     },
-    async getStudioAnime(name: string, page = 1, sort: StudioSort = 'topRated') {
-        const cacheKey = `studio-anime-v1:${name.toLowerCase()}:${page}:${sort}`;
+    async getStudioAnime(name: string, page = 1, sort: StudioSort = 'topRated', studioId?: number) {
+        const cacheKey = `studio-anime-v1:${studioId ? `id-${studioId}` : name.toLowerCase()}:${page}:${sort}`;
         const cached = getCached(cacheKey, DETAIL_CACHE_TTL);
         if (cached) return cached;
 
@@ -740,7 +740,7 @@ export const animeService = {
 
         const promise = (async () => {
             try {
-                const result = await getLocalAniListStudioPage(name, page, sort);
+                const result = await getLocalAniListStudioPage(name, page, sort, studioId);
                 const mapped = { ...result, media: result.media.map(mapAnilistToAnime) };
                 if (mapped.media.length > 0) {
                     setCache(cacheKey, mapped, DETAIL_CACHE_TTL);
@@ -835,7 +835,7 @@ export const animeService = {
 
     async getHomeFastData() {
         const current = getHomeSeason();
-        const cacheKey = `home-fast-data-v44-${current.key}`;
+        const cacheKey = `home-fast-data-v45-${current.key}`;
         const cached = getCached(cacheKey, DETAIL_CACHE_TTL);
         if (cached) return cached;
 
@@ -900,7 +900,7 @@ export const animeService = {
                         : [],
                     trendingAnime: (payload?.trending?.media?.map(mapTopTenItemToAnime) || []).filter(isReleasedTrendingAnime),
                     popularSeason: (payload?.seasonal?.media?.map(mapTopTenItemToAnime) || []).filter(
-                        (item: Anime) => item.season?.toUpperCase() === current.season && item.year === current.year
+                        (item: Anime) => item.season?.toUpperCase() === current.season && item.year === current.year && item.status === 'RELEASING'
                     ),
                     popularMonth: payload?.monthly?.media?.map(mapTopTenItemToAnime) || [],
                     topAnime: payload?.topAnime?.media?.map(mapTopTenItemToAnime) || [],
@@ -1720,7 +1720,7 @@ export const animeService = {
     // Get popular this season from the TMDB-backed catalog (deduplicated).
     async getPopularThisSeason(page: number = 1, limit: number = 10) {
         const seasonWindow = getHomeSeason();
-        const cacheKey = `popular-season-v3-${seasonWindow.key}-${page}-${limit}`;
+        const cacheKey = `popular-season-v4-${seasonWindow.key}-${page}-${limit}`;
         const cached = getCached(cacheKey, DETAIL_CACHE_TTL);
         if (cached) return cached;
 
@@ -1730,6 +1730,22 @@ export const animeService = {
 
         const fetchPromise = (async () => {
             try {
+                try {
+                    const result = await this.browseAnime({
+                        page, perPage: limit, sort: ['POPULARITY_DESC'],
+                        season: seasonWindow.season, seasonYear: seasonWindow.year, status: 'RELEASING',
+                    });
+                    return {
+                        data: result.media,
+                        pagination: {
+                            last_visible_page: result.pageInfo.lastPage,
+                            current_page: result.pageInfo.currentPage,
+                            has_next_page: result.pageInfo.hasNextPage,
+                        },
+                    };
+                } catch (error) {
+                    console.warn('Seasonal AniList request failed, trying alternate sources', error);
+                }
                 if (shouldUseDirectTmdb()) {
                     const pageData = await tmdbService.discoverAnime({
                         page,

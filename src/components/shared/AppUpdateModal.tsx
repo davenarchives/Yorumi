@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BadgeAlert, ExternalLink, Sparkles, Settings2, TrendingUp, Wrench, Trash2, Cpu, FileText } from 'lucide-react';
 import { useAppUpdater } from '../../hooks/useAppUpdater';
-import { isTauri } from '../../platform/runtime';
+import { isNativeDesktop } from '../../platform/runtime';
 
 interface ChangelogSection {
     title: string;
@@ -186,8 +186,8 @@ export default function AppUpdateModal() {
         updater.status === 'downloading'
             ? `Downloading (${updater.progress}%)`
             : updater.status === 'installing'
-            ? isTauri() ? 'Installing…' : 'Opening installer…'
-            : isTauri()
+            ? isNativeDesktop() ? 'Installing…' : 'Opening installer…'
+            : isNativeDesktop()
             ? 'Download & Install'
             : 'Download';
 

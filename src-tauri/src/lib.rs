@@ -29,9 +29,26 @@ const YT_HUD_CLEANER_SCRIPT: &str = r#"
 })();
 "#;
 
+#[cfg(target_os = "ios")]
+#[tauri::command]
+fn ios_legacy(webview: tauri::Webview, action: i32) -> Result<(), String> {
+    extern "C" {
+        fn yorumi_legacy(view: *mut std::ffi::c_void, action: i32, bytes: *const u8, len: usize);
+    }
+    let page = include_bytes!("../mobile/legacy.html");
+    webview
+        .with_webview(move |view| {
+            // SAFETY: Tauri supplies the live WKWebView on the main thread.
+            // The helper copies the static HTML and never takes ownership of the pointer.
+            unsafe { yorumi_legacy(view.inner(), action, page.as_ptr(), page.len()) }
+        })
+        .map_err(|error| error.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry, ()>::new("youtube-hud-cleaner")
@@ -71,6 +88,8 @@ pub fn run() {
             media::handle_media_protocol(client, request, responder);
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "ios")]
+            ios_legacy,
             // Native HTTP (scraper adapters)
             commands::http::http_fetch_text,
             commands::http::http_fetch_post,
@@ -79,6 +98,7 @@ pub fn run() {
             commands::anime::get_anime_episodes,
             commands::anime::get_anime_streams,
             // Manga
+            commands::reading::reading_source,
             commands::manga::search_manga,
             commands::manga::get_manga_chapters,
             commands::manga::get_manga_pages,

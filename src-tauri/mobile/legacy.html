@@ -1,0 +1,83 @@
+<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'"><script>
+/* Runs in the old origin. Read one record at a time and wait for a durable
+   acknowledgement before continuing. Never delete the source database. */
+(async function () {
+  const writer = window.LegacyWriter || window.webkit?.messageHandlers?.LegacyWriter;
+  if (!writer) return;
+  let resume;
+  window.nextRecord = () => resume?.();
+  async function send(value) {
+    const text = JSON.stringify(value);
+    for (let offset = 0; offset < text.length; offset += 128000) {
+      const part = { event: 'legacy', data: { text: text.slice(offset, offset + 128000), last: offset + 128000 >= text.length } };
+      await new Promise(resolve => {
+        resume = resolve;
+        writer.postMessage(JSON.stringify(part));
+      });
+    }
+  }
+  const request = req => new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  let blobId = 0;
+  async function encode(value) {
+    if (value instanceof Blob) {
+      const id = ++blobId;
+      // Never materialize an entire movie (or every manga page) as base64.
+      for (let offset = 0; offset < value.size; offset += 90000) {
+        const reader = new FileReader();
+        const data = await new Promise((resolve, reject) => {
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(value.slice(offset, offset + 90000));
+        });
+        await send({ type:'blob', id, data:data.split(',')[1] });
+      }
+      return { __yorumiBlob: id, size:value.size, mime:value.type };
+    }
+    if (Array.isArray(value)) {
+      const result = [];
+      for (const part of value) result.push(await encode(part));
+      return result;
+    }
+    if (value && typeof value === 'object') {
+      const result = {};
+      for (const key of Object.keys(value)) result[key] = await encode(value[key]);
+      return result;
+    }
+    return value;
+  }
+  try {
+    for (const key of Object.keys(localStorage)) await send({ type:'setting', key, value:localStorage.getItem(key) });
+    const known = ['downloads','manga_downloads','ln_downloads','offline_history','offline_image_store']
+      .map(kind => 'yorumi_' + kind + '_v1');
+    const names = indexedDB.databases ? (await indexedDB.databases()).map(d => d.name) : known;
+    for (const name of known) {
+      if (!names.includes(name)) continue;
+      const open = indexedDB.open(name);
+      // Older WebKit cannot enumerate databases. Abort creation on a fresh install.
+      let absent = false;
+      open.onupgradeneeded = () => { absent = true; open.transaction.abort(); };
+      const db = await request(open).catch(error => { if (!absent) throw error; });
+      if (!db) continue;
+      for (const store of db.objectStoreNames) {
+        const table = () => db.transaction(store).objectStore(store);
+        const source = table();
+        const indexes = Array.from(source.indexNames, key => {
+          const index = source.index(key);
+          return {name:key,keyPath:index.keyPath,unique:index.unique,multiEntry:index.multiEntry};
+        });
+        await send({ type:'schema', name, version:db.version, store, keyPath:source.keyPath, indexes });
+        for (const key of await request(table().getAllKeys())) {
+          const value = await request(table().get(key));
+          if (value !== undefined) await send({type:'record', key, value:await encode(value)});
+        }
+        await send({type:'close'});
+      }
+      db.close();
+    }
+    await send({type:'done'});
+  } catch (error) { await send({ type:'error', message:String(error) }); }
+})();
+</script>

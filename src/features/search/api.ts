@@ -1,3 +1,4 @@
+import { uniqueSeries } from '../../utils/seriesIdentity';
 import { animeService } from '../../services/animeService';
 import { mangaService } from '../../services/mangaService';
 import { tmdbService } from '../../services/tmdbService';
@@ -133,7 +134,13 @@ async function previewByTitle(
         return matchesSearchTitle(original, item.title, source?.title_english, source?.title_romaji,
             source?.title_native, source?.title_japanese, ...alternatives);
     };
-    return [...results].sort((a, b) => Number(matches(b)) - Number(matches(a)));
+    const ranked = [...results].sort((a, b) => Number(matches(b)) - Number(matches(a)));
+    return uniqueSeries(ranked.map(item => {
+        const source = item.raw ?? item.manga ?? item.ln;
+        const aliases = [source?.title, source?.title_english, source?.title_romaji, source?.title_native]
+            .filter((name): name is string => typeof name === 'string');
+        return { id: item.id, title: item.title, aliases, item };
+    })).map(row => row.item);
 }
 
 export const searchApi = {
@@ -292,7 +299,7 @@ export const searchApi = {
 
         let data: Manga[] = [];
         const catalogResult = await mangaService.searchManga(query, 1, limit).catch(() => ({ data: [] as Manga[] }));
-        data = catalogResult.data || [];
+        data = [...(catalogResult.data || [])];
 
         if (USES_LOCAL_SOURCES && data.length < 3) {
             const scraperResult = await withTimeout(
@@ -300,15 +307,7 @@ export const searchApi = {
                 2200,
                 { data: [] as Manga[] },
             );
-            const seen = new Set<string>(
-                data.map((item) => String(item.title_english || item.title || '').toLowerCase().replace(/[^a-z0-9]/g, ''))
-            );
-            for (const item of scraperResult.data || []) {
-                const key = String(item.title_english || item.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-                if (!key || seen.has(key)) continue;
-                seen.add(key);
-                data.push(item);
-            }
+            data.push(...(scraperResult.data || []));
         }
         if (data.length === 0) {
             const typo = suggestSearchCorrection(rawQuery);

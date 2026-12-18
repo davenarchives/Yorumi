@@ -1,4 +1,4 @@
-import { addDownloadedSeries } from '../utils/downloadLibrary';
+import { addDownloadedSeries, repairDownloadedLibrary } from '../utils/downloadLibrary';
 import { useState, useEffect, useCallback } from 'react';
 import { downloadService, isDownloadAnimeIdMatch, isDownloadTitleMatch, type DownloadedEpisode, type ActiveDownloadProgress } from '../services/downloadService';
 import type { SubtitleTrack } from '../types/stream';
@@ -62,6 +62,9 @@ export function useDownloads() {
         try {
             const list = await downloadService.getDownloads();
             setDownloads(list);
+            repairDownloadedLibrary('anime', list, row => ({
+                id: row.animeId, title: row.animeTitle, image: row.animeImage, downloadedAt: row.downloadedAt,
+            }));
         } catch (err) {
             console.error('Failed to load downloads:', err);
         } finally {

@@ -184,7 +184,27 @@ const STUDIO_MEDIA_FIELDS = `
     nextAiringEpisode { episode airingAt timeUntilAiring }
 `;
 
-export const getLocalAniListStudioPage = async (name: string, page = 1, sort: StudioSort = 'topRated') => {
+export type StudioEntry = { id: number; name: string; favourites: number };
+
+export async function getStudioDirectory(search: string, page: number) {
+    const term = search.trim();
+    const result = await queryAniList<{
+        Page: { pageInfo: { hasNextPage: boolean }; studios: (StudioEntry & { isAnimationStudio: boolean })[] };
+    }>(`
+        query StudioDirectory($page: Int!, $search: String, $sort: [StudioSort]) {
+            Page(page: $page, perPage: 50) {
+                pageInfo { hasNextPage }
+                studios(search: $search, sort: $sort) { id name favourites isAnimationStudio }
+            }
+        }
+    `, { page, search: term || undefined, sort: term ? ['SEARCH_MATCH', 'ID'] : ['FAVOURITES_DESC', 'ID'] });
+    return {
+        studios: result.Page.studios.filter(studio => studio.isAnimationStudio),
+        hasNextPage: result.Page.pageInfo.hasNextPage,
+    };
+}
+
+export const getLocalAniListStudioPage = async (name: string, page = 1, sort: StudioSort = 'topRated', studioId?: number) => {
     const cleanName = String(name || '').trim();
     const sortValues = sort === 'newest'
         ? ['START_DATE_DESC', 'POPULARITY_DESC']
@@ -193,9 +213,9 @@ export const getLocalAniListStudioPage = async (name: string, page = 1, sort: St
             : ['SCORE_DESC', 'POPULARITY_DESC'];
 
     const pageQuery = `
-        query StudioAnimeSearch($name: String!, $page: Int!, $sort: [MediaSort]) {
+        query StudioAnimeSearch($name: String, $id: Int, $page: Int!, $sort: [MediaSort]) {
             Page(page: 1, perPage: 5) {
-                studios(search: $name, sort: SEARCH_MATCH) {
+                studios(id: $id, search: $name, sort: ${studioId ? "ID" : "SEARCH_MATCH"}) {
                     id
                     name
                     isAnimationStudio
@@ -238,12 +258,12 @@ export const getLocalAniListStudioPage = async (name: string, page = 1, sort: St
                     media?: { pageInfo: AniListPageInfo; nodes: LocalAniListAnime[] };
                 }>;
             };
-        }>(pageQuery, { name: searchTerm, page, sort: sortValues });
+        }>(pageQuery, { id: studioId, name: studioId ? undefined : searchTerm, page, sort: sortValues });
         return pickBestStudio(data.Page?.studios || []);
     };
 
     let studio = await runLookup(cleanName);
-    if (!studio || (studio.media?.nodes?.length || 0) === 0) {
+    if (!studioId && (!studio || (studio.media?.nodes?.length || 0) === 0)) {
         const simplified = cleanName
             .replace(/\b(co\.?,?\s*ltd\.?|inc\.?|llc|corp\.?|corporation|studio|animation)\b/gi, ' ')
             .replace(/\s+/g, ' ')
@@ -571,7 +591,7 @@ export const getLocalAniListAnimeHome = async () => {
             }
             seasonal: Page(page: 1, perPage: 24) {
                 pageInfo { currentPage lastPage hasNextPage total }
-                media(type: ANIME, season: $season, seasonYear: $seasonYear, sort: POPULARITY_DESC, isAdult: false) { ${MEDIA_FIELDS} }
+                media(type: ANIME, season: $season, seasonYear: $seasonYear, status: RELEASING, sort: POPULARITY_DESC, isAdult: false) { ${MEDIA_FIELDS} }
             }
             monthly: Page(page: 1, perPage: 24) {
                 pageInfo { currentPage lastPage hasNextPage total }

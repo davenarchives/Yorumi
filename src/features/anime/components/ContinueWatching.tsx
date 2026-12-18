@@ -1,4 +1,5 @@
-import { ArrowLeft, ChevronLeft, ChevronRight, Play, X } from 'lucide-react';
+import CatalogBackButton from '../../../components/ui/CatalogBackButton';
+import { ChevronLeft, ChevronRight, Play, X } from 'lucide-react';
 import useEmblaCarousel from 'embla-carousel-react';
 import type { Anime } from '../../../types/anime';
 import { buildContinueAnime } from '../../../utils/continueWatchingAnime';
@@ -13,6 +14,7 @@ interface ContinueWatchingProps {
     onWatchClick: (anime: Anime, episodeNumber: number, startSeconds?: number) => void;
     onRemove: (animeId: string | number) => void;
     title?: string;
+    onSeeAll?: () => void;
     onBack?: () => void;
     gridColumns?: 4 | 6;
 }
@@ -24,11 +26,12 @@ export default function ContinueWatching({
     onWatchClick,
     onRemove,
     title,
+    onSeeAll,
     onBack,
     gridColumns,
 }: ContinueWatchingProps) {
     const [emblaRef, emblaApi] = useEmblaCarousel({ align: 'start', containScroll: 'trimSnaps', dragFree: true });
-    if (items.length === 0) return null;
+    if (items.length === 0 && variant !== 'page') return null;
 
     const renderCard = (item: WatchProgress) => {
         const anime = buildContinueAnime(item);
@@ -88,12 +91,8 @@ export default function ContinueWatching({
     if (variant === 'page') {
         return (
             <div className="min-h-screen pb-12">
-                <div className="mb-8 flex items-center gap-4">
-                    <button onClick={onBack} aria-label="Go back" className="rounded-full bg-white/5 p-2 transition-colors hover:bg-white/10">
-                        <ArrowLeft className="h-5 w-5 text-white" />
-                    </button>
-                    <h2 className="text-2xl font-extrabold text-white">Continue Watching</h2>
-                </div>
+                <CatalogBackButton onBack={onBack}>Continue Watching</CatalogBackButton>
+                {!items.length && <p className="text-white/60">No shows to continue yet.</p>}
                 <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                     {items.map(renderCard)}
                 </div>
@@ -103,9 +102,15 @@ export default function ContinueWatching({
 
     return (
         <section className="relative">
-            <div className="mb-4 flex items-center justify-between gap-4">
-                <h2 className="text-[20px] font-extrabold tracking-tight text-white sm:text-[22px]">{title || 'Continue Watching'}</h2>
-                {!gridColumns && <div className="flex shrink-0 gap-1.5">
+            <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="text-[clamp(16px,5vw,20px)] font-extrabold tracking-tight text-white sm:text-[22px]">{title || 'Continue Watching'}</h2>
+                {onSeeAll && (
+                    <button type="button" onClick={onSeeAll}
+                        className="ml-auto flex h-9 shrink-0 items-center gap-1 text-[13px] font-semibold text-white/85 hover:text-white">
+                        See all <ChevronRight className="h-4 w-4" />
+                    </button>
+                )}
+                {!gridColumns && <div className="hidden shrink-0 gap-1.5 sm:flex">
                     <button type="button" onClick={() => emblaApi?.scrollPrev()} aria-label="Previous Continue Watching" className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/85 transition-colors hover:bg-white/[0.18]">
                         <ChevronLeft className="h-4 w-4" />
                     </button>

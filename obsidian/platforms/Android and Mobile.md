@@ -27,7 +27,7 @@ Tauri Android uses dark system bars and the mobile shell without the desktop tit
 
 ## Runtime Model
 
-Android packages the shared React frontend with Capacitor. Supported content operations run through local TypeScript adapters and native HTTP, so end users do not need the Yorumi backend running.
+The v5.1 preview packages the shared React frontend with Tauri. Run `npm run android:audit` for a separate ARM64 package. See [[decisions/Tauri mobile upgrade]]. Supported content operations run through local TypeScript adapters and native HTTP, so end users do not need the Yorumi backend running.
 
 ## Local Support
 
@@ -45,7 +45,7 @@ The generic registry currently contains MangaKatana and NovelBin; anime-specific
 - Android reports validated default network changes to the shared `src/platform/connectivity.ts` monitor. `useOnlineStatus` subscribes to that monitor. Reconnects publish immediately and loss waits 800 ms for network handoffs. Web connectivity probes cannot overwrite newer events.
 - Native HTTP metadata requests use bounded deadlines. Confirmed loss releases waiting callers and ignores late native responses. The independent native download worker retains its own transfer controls.
 
-- `nativeHttp.ts` uses Capacitor HTTP for requests blocked in a WebView.
+- `nativeHttp.ts` uses Rust HTTP on Tauri and Capacitor HTTP in legacy builds.
 - `localMediaProxy.ts` bridges to `LocalMediaProxyPlugin` for protected and offline media.
 - `nativeDownloadStorage.ts` bridges to `NativeDownloadStoragePlugin`, which streams Anime and Manga files into app-owned storage and writes Light Novel chapter files without routing large payloads through WebView IndexedDB.
 - Native Anime HLS downloads resolve the chosen rendition, decrypt AES-128 segments when required, and transmux the completed transport stream into one MP4. Offline playback reads that MP4 through `LocalMediaProxyPlugin` with byte-range support.

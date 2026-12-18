@@ -1,5 +1,5 @@
 import { runDownloadWorkers } from '../services/downloadWorkers';
-import { addDownloadedSeries } from '../utils/downloadLibrary';
+import { addDownloadedSeries, repairDownloadedLibrary } from '../utils/downloadLibrary';
 import { useState, useEffect, useCallback } from 'react';
 import {
     mangaDownloadService,
@@ -33,6 +33,9 @@ export function useMangaDownloads() {
         try {
             const list = await mangaDownloadService.getDownloads();
             setDownloads(list);
+            repairDownloadedLibrary('manga', list, row => ({
+                id: row.mangaId, title: row.mangaTitle, image: row.mangaImage, downloadedAt: row.downloadedAt,
+            }));
         } catch (err) {
             console.error('Failed to load manga downloads:', err);
         } finally {
@@ -128,7 +131,7 @@ export function useMangaDownloads() {
                     }
                 });
 
-                addDownloadedSeries('manga', params.libraryId || params.mangaId, params.mangaTitle, params.mangaImage);
+                addDownloadedSeries('manga', params.libraryId || params.mangaId, params.mangaTitle, params.mangaImage, params.mangaId);
                 if (!params.silentNotification) {
                     void completeDownloadNotification({ ...notificationBase, progress: 100 });
                 }

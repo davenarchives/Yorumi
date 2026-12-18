@@ -1,3 +1,4 @@
+import { androidModule, tauriAndroid } from './tauri/android';
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { getRuntimePlatform } from './runtime';
 
@@ -50,7 +51,7 @@ type NativeDownloadStoragePlugin = {
     ): Promise<PluginListenerHandle>;
 };
 
-const NativeDownloadStorage = registerPlugin<NativeDownloadStoragePlugin>('NativeDownloadStorage');
+const NativeDownloadStorage = tauriAndroid() ? androidModule<NativeDownloadStoragePlugin>() : registerPlugin<NativeDownloadStoragePlugin>('NativeDownloadStorage');
 
 export const isAndroidDownloadStorageAvailable = () => getRuntimePlatform() === 'android';
 

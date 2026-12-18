@@ -18,7 +18,7 @@ source_paths:
 - The novel home uses the anime-style full-height reading spotlight and section headers with landscape cards matching the anime card presentation and chapter badges for titles not marked finished. The spotlight displays a three-cover carousel on desktop, full-screen banner or cover artwork blurred to match its details page on desktop and mobile, yellow controls, a shared rating and metadata row, and a four-line synopsis.
 
 - Catalog/curated metadata identifies the title.
-- NovelBin provides searchable reading details, chapter lists, and chapter content.
+- Tauri details label NovGo (anf) as Maomao, NovelBuddy (buddy) as Klein and NovelCool (cool) as Violet. Latest Updates shows AniList NOVEL metadata sorted by update time, independently of chapter availability. The dropdown beside More like this shows only provider aliases. The legacy NovelBin adapter keeps nb and nf identifiers readable. Old nf preferences select Violet. Native NovelCool search excludes manga, checks edition and title and pins chapter links to the original provider. See src/platform/sources/novelcool.ts and src-tauri/src/commands/reading.rs. See [[decisions/Reading source identity]].
 - Browser/Electron use `/api/ln`; native mobile registers NovelBin locally as `novelbin` with kind `novel`.
 
 ## Flow
@@ -40,7 +40,7 @@ catalog/search identity
 - Keep provider IDs/slugs stable across details and reader navigation.
 - Reader back/title navigation should return to the canonical novel details route; desktop reader overlays begin below the title bar.
 - Bulk downloads must remain concurrency-bounded to avoid source throttling.
-- The local novelbin adapter keeps anf: IDs but requests novgo.net directly. The backend uses the same host. Native details use independent provider loops with a shared 15-second title lookup deadline. Each alternates slug checks and title queries, stops on a blocked host and reuses a verified page once within 15 seconds. Resolution cache keys use v8 locally and v5 on the backend.
+- The local novelbin adapter keeps anf: IDs but requests novgo.net directly. The backend uses the same host. Native details use independent provider loops with a shared 15-second title lookup deadline. Each alternates slug checks and title queries, stops on a blocked host and reuses a verified page once within 15 seconds. Resolution cache keys use v9 locally and v5 on the backend.
 - Cached and downloaded chapters remain visible while refreshing. Empty results can be retried. Identical AniList queries share one pending request.
 - Native details prefer the full chapter option list before paginated and inline fallbacks, and offline caches reject empty chapter payloads.
 

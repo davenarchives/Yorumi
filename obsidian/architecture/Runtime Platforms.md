@@ -15,7 +15,7 @@ source_paths:
 | --- | --- | --- | --- |
 | Web | `BrowserRouter` | same-origin `/api` or configured API | browser storage and network |
 | Tauri | `HashRouter` | Native Rust IPC commands (`invoke`) and some remaining backend API calls | zero-port `yorumi-media://` protocol, SQLite database, native HLS downloader |
-| Android/iOS | `HashRouter` | local adapters first; configured API for remaining paths | Capacitor HTTP and local media proxy |
+| Android/iOS | `HashRouter` | local adapters first; configured API for remaining paths | Tauri Rust HTTP and local media protocol (v5.1 preview) |
 
 Tauri media URLs use an HTTP localhost origin on Windows and Android and the custom scheme on other platforms; rewritten HLS playlists preserve the originating scheme.
 

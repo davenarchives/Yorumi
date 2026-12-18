@@ -23,7 +23,8 @@ export const getRuntimePlatform = (): YorumiPlatform => {
         if (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)) {
             return 'android';
         }
-        if (typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+        if (typeof navigator !== 'undefined' && (/iPhone|iPad|iPod/i.test(navigator.userAgent)
+            || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1))) {
             return 'ios';
         }
         return 'tauri';

@@ -1,5 +1,5 @@
 import { runDownloadWorkers } from '../services/downloadWorkers';
-import { addDownloadedSeries } from '../utils/downloadLibrary';
+import { addDownloadedSeries, repairDownloadedLibrary } from '../utils/downloadLibrary';
 import { useState, useEffect, useCallback } from 'react';
 import {
     lnDownloadService,
@@ -33,6 +33,9 @@ export function useLNDownloads() {
         try {
             const list = await lnDownloadService.getDownloads();
             setDownloads(list);
+            repairDownloadedLibrary('ln', list, row => ({
+                id: row.novelId, title: row.novelTitle, image: row.novelImage, downloadedAt: row.downloadedAt,
+            }));
         } catch (err) {
             console.error('Failed to load LN downloads:', err);
         } finally {

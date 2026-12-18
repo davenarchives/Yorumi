@@ -1,3 +1,6 @@
+import { isTauri } from '../platform/runtime';
+import ReadingSourceSelect, { ReadingSourceError } from '../components/ui/ReadingSourceSelect';
+import { useReadingSource } from '../hooks/useReadingSource';
 import { supportsReadingExports } from '../platform/tauri/readingExports';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
@@ -284,6 +287,7 @@ export default function LNDetailsPage() {
     const [serverLN, setServerLN] = useState<LightNovel | null>(routeLN);
     const [chapters, setChapters] = useState<LNChapter[]>([]);
     const [loading, setLoading] = useState(true);
+    const [sourceChoice, setSourceChoice] = useReadingSource('ln', id);
     const [chapterRetry, setChapterRetry] = useState(0);
     const [loadingChapters, setLoadingChapters] = useState(true);
     const [compactFab, setCompactFab] = useState(false);
@@ -341,7 +345,10 @@ export default function LNDetailsPage() {
                     ...(Array.isArray(routeLN?.synonyms) ? routeLN.synonyms : []),
                 ].filter(Boolean) as string[];
                 const earlyScraperId = String(routeLN?.scraper_id || (id.includes(':') ? id : '')).trim();
-                const earlyResolvePromise = earlyScraperId
+                const nativeList = isTauri() && earlyTitles.length
+                    ? lnService.resolveReadingList(id, earlyTitles, earlyScraperId, sourceChoice, chapterRetry > 0)
+                    : null;
+                const earlyResolvePromise = isTauri() ? Promise.resolve(null) : earlyScraperId
                     ? Promise.resolve(earlyScraperId)
                     : earlyTitles.length > 0
                         ? lnService.resolveScraperId(earlyTitles)
@@ -367,6 +374,30 @@ export default function LNDetailsPage() {
                     return fetchedLN;
                 });
 
+                if (isTauri()) {
+                    const seed = nativeList ? routeLN : await metadata;
+                    const names = [seed?.title_english, seed?.title, seed?.title_romaji, ...(seed?.synonyms || [])]
+                        .filter((title): title is string => Boolean(title));
+                    let found = await (nativeList || lnService.resolveReadingList(id, names, earlyScraperId || seed?.scraper_id || '', sourceChoice, chapterRetry > 0));
+                    if (!mounted) return;
+                    if (!found && nativeList) {
+                        const full = await metadata;
+                        const alternatives = [full?.title_english, full?.title, full?.title_romaji, ...(full?.synonyms || [])]
+                            .filter((title): title is string => Boolean(title) && !earlyTitles.includes(title || ''));
+                        if (mounted && alternatives.length) found = await lnService.resolveReadingList(id, alternatives, full?.scraper_id || '', sourceChoice, false);
+                    }
+                    if (!mounted || !found) return;
+                    setChapters(found.chapters);
+                    setLoadingChapters(false);
+                    const result = found;
+                    await metadata;
+                    if (mounted) setServerLN(prev => prev ? {
+                        ...prev, scraper_id: result.scraperId, chapters: result.chapters.length,
+                        synopsis: result.description || prev.synopsis,
+                        author: result.author && !result.author.startsWith('Unknown') ? result.author : prev.author,
+                    } : prev);
+                    return;
+                }
                 const earlyResolvedId = await earlyResolvePromise;
                 const fetchedLN = earlyResolvedId && routeLN ? routeLN : await metadata;
                 if (!mounted) return;
@@ -433,7 +464,7 @@ export default function LNDetailsPage() {
         return () => {
             mounted = false;
         };
-    }, [id, routeLN, chapterRetry]);
+    }, [id, routeLN, chapterRetry, sourceChoice]);
 
     const matchingLNDownloads = useMemo(() => {
         if (!id && !serverLN) return [];
@@ -685,7 +716,7 @@ export default function LNDetailsPage() {
                 {/* Chapters & More Like This Section */}
                 <div className="relative z-10 mt-6 w-full">
                     {/* Section Tabs Row (below poster, before chapters) */}
-                    <div className="flex items-center gap-7 pt-2 pb-1">
+                    <div className="flex items-center gap-3 whitespace-nowrap pt-2 pb-1 min-[360px]:gap-5 sm:gap-7">
                         {(
                             [
                                 { key: 'chapters', label: 'Chapters' },
@@ -698,7 +729,7 @@ export default function LNDetailsPage() {
                                     key={tab.key}
                                     type="button"
                                     onClick={() => setActiveSectionTab(tab.key)}
-                                    className={`text-[15px] font-extrabold transition-colors border-0 outline-none focus:outline-none cursor-pointer ${
+                                    className={`text-[13px] min-[360px]:text-[15px] font-extrabold transition-colors border-0 cursor-pointer ${
                                         isActive ? 'text-white' : 'text-white/50 hover:text-white/85'
                                     }`}
                                 >
@@ -706,9 +737,14 @@ export default function LNDetailsPage() {
                                 </button>
                             );
                         })}
+                        {isTauri() && <ReadingSourceSelect kind="ln" selected={sourceChoice}
+                            active={chapters[0]?.id.split(':')[0]} onChange={setSourceChoice} />}
                     </div>
 
                     <div id="chapters-section" className={`pt-2 ${activeSectionTab === 'chapters' ? 'block' : 'hidden'}`}>
+                        {isTauri() && !loadingChapters && !chapters.length && <ReadingSourceError selected={sourceChoice} />}
+                        {isTauri() && sourceChoice !== 'auto' && !loadingChapters && !chapters.length && effectiveChapters.length > 0 &&
+                            <p role="status" className="mb-3 text-sm text-white/70">Source unavailable. Showing saved chapters.</p>}
                         {loadingChapters && !effectiveChapters.length ? (
                             <div className="mt-4 bg-transparent p-0 animate-pulse">
                                 <div className="flex items-center justify-between gap-4 mb-6">

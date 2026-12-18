@@ -313,7 +313,7 @@ export async function fetchSubtitleText(url: string, signal?: AbortSignal): Prom
 
     if (isTauri() && /^https?:\/\//i.test(resolved) && !resolved.includes('yorumi-media.localhost')) {
         try {
-            const isWindows = typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent);
+            const isWindows = typeof navigator !== 'undefined' && /windows|android/i.test(navigator.userAgent);
             const origin = isWindows ? 'http://yorumi-media.localhost' : 'yorumi-media://localhost';
             const proxied = `${origin}/stream?url=${encodeURIComponent(resolved)}`;
             const res = await fetch(proxied, { signal });
@@ -375,7 +375,7 @@ async function translateTextBatch(joinedText: string, targetLang: string, signal
 
     if (isTauri()) {
         try {
-            const isWindows = typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent);
+            const isWindows = typeof navigator !== 'undefined' && /windows|android/i.test(navigator.userAgent);
             const origin = isWindows ? 'http://yorumi-media.localhost' : 'yorumi-media://localhost';
             const proxied = `${origin}/stream?url=${encodeURIComponent(endpoint)}`;
             const res = await fetch(proxied, { signal });

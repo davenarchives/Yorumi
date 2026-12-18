@@ -11,6 +11,10 @@ const VOLATILE_STORAGE_PREFIXES = [
     'yorumi_ln_cache_',
 ];
 
+// Rebuildable HTTP responses must not crowd out user-managed lists. Keep
+// downloaded files, offline library snapshots, history and preferences intact.
+const isLibraryKey = (key: string) => ['yorumi_watch_list', 'yorumi_read_list', 'yorumi_ln_read_list_v1'].includes(key);
+
 const isQuotaError = (error: unknown) => {
     if (!error || typeof error !== 'object') return false;
     const record = error as { name?: string; code?: number };
@@ -31,13 +35,15 @@ const pruneVolatileLocalStorage = (protectedKey = '') => {
     for (let index = 0; index < localStorage.length; index += 1) {
         const key = localStorage.key(index);
         if (!key || key === protectedKey) continue;
-        if (!VOLATILE_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) continue;
+        const catalog = (isLibraryKey(protectedKey) || protectedKey.startsWith('yorumi_reading_source_v1:') || protectedKey.startsWith('yorumi_download_library_repaired_v1:')) && key.startsWith('yorumi_offline_v1:') &&
+            !key.includes('_content_') && !key.includes('_scraper_details_');
+        if (!catalog && !VOLATILE_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) continue;
         candidates.push({ key, size: estimateSize(localStorage.getItem(key)) });
     }
 
     candidates
         .sort((a, b) => b.size - a.size)
-        .slice(0, Math.max(1, Math.ceil(candidates.length / 2)))
+        .slice(0, isLibraryKey(protectedKey) ? 1 : Math.max(1, Math.ceil(candidates.length / 2)))
         .forEach(({ key }) => {
             try {
                 localStorage.removeItem(key);
@@ -55,12 +61,16 @@ export const setLocalStorageWithCleanup = (key: string, value: string) => {
         if (!isQuotaError(error)) return false;
     }
 
-    pruneVolatileLocalStorage(key);
-
-    try {
-        localStorage.setItem(key, value);
-        return true;
-    } catch {
-        return false;
-    }
+    do {
+        const before = localStorage.length;
+        pruneVolatileLocalStorage(key);
+        if (localStorage.length >= before) return false;
+        try {
+            localStorage.setItem(key, value);
+            return true;
+        } catch (error) {
+            if (!isQuotaError(error)) return false;
+        }
+    } while (isLibraryKey(key));
+    return false;
 };

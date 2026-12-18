@@ -37,7 +37,7 @@ export interface AppUpdateState {
 
 const RELEASES_API_URL = 'https://api.github.com/repos/davenarchives/Yorumi/releases/latest';
 const RELEASES_FALLBACK_URL = 'https://github.com/davenarchives/Yorumi/releases/latest';
-const FALLBACK_VERSION = '5.0.9';
+const FALLBACK_VERSION = '5.1.0';
 const CHECK_INTERVAL_MS = 30 * 60 * 1000;
 
 const parseSemver = (raw: string): [number, number, number] => {
@@ -219,7 +219,7 @@ export function useAppUpdater(): AppUpdateState {
             }
             return;
         }
-        if (!isTauri() || !downloadUrl || !assetName) {
+        if (!isTauri() || isNativeMobile() || !downloadUrl || !assetName) {
             await openReleasePage();
             return;
         }

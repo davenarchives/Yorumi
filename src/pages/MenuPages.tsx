@@ -53,7 +53,7 @@ import { isNativeMobile, isTauri } from '../platform/runtime';
 import GlobalChatDrawer from '../components/shared/GlobalChatDrawer';
 import { DiscordBrandIcon } from '../components/shared/DiscordInviteModal';
 
-const APP_VERSION = '5.0.9';
+const APP_VERSION = '5.1.0';
 const RECENT_SEARCHES_KEY = 'yorumi_recent_searches_global_v1';
 const DISCORD_SESSION_KEY = 'yorumi_discord_chat_session_v1';
 const DEFAULT_BRIDGE_URL = 'https://yorumibot-1.onrender.com';

@@ -1,7 +1,7 @@
 import CatalogBackButton from '../components/ui/CatalogBackButton';
 import { useEffect, useState } from 'react';
 import { useRef } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import AnimeLandscapeCard, { AnimeLandscapeCardSkeleton } from '../features/anime/components/AnimeLandscapeCard';
 import { animeService } from '../services/animeService';
 import { tmdbService } from '../services/tmdbService';
@@ -33,6 +33,9 @@ function StudioView({ name }: { name: string }) {
 
 function StudioCatalogue({ name, logo, sort, onSortChange }: { name: string; logo: string | null; sort: StudioSort; onSortChange: (sort: StudioSort) => void }) {
     const navigate = useNavigate();
+    const [params] = useSearchParams();
+    const id = Number(params.get('id'));
+    const studioId = Number.isSafeInteger(id) && id > 0 ? id : undefined;
     const [page, setPage] = useState(1);
     const [hasNextPage, setHasNextPage] = useState(false);
     const [studioName, setStudioName] = useState(name);
@@ -46,14 +49,14 @@ function StudioCatalogue({ name, logo, sort, onSortChange }: { name: string; log
 
     useEffect(() => {
         let active = true;
-        animeService.getStudioAnime(name, page, sort).then(async (result) => {
+        animeService.getStudioAnime(name, page, sort, studioId).then(async (result) => {
             if (!active) return;
             setStudioName(result.name);
             setItems((previous) => uniqueStudioAnime(page === 1 ? result.media : [...previous, ...result.media]));
             setHasNextPage(result.pageInfo.hasNextPage);
             setLoading(false);
             if (page === 1 && result.media.length > 0) {
-                const topRated = sort === 'topRated' ? result.media : (await animeService.getStudioAnime(name, 1, 'topRated').catch(() => null))?.media || [];
+                const topRated = sort === 'topRated' ? result.media : (await animeService.getStudioAnime(name, 1, 'topRated', studioId).catch(() => null))?.media || [];
                 const top = groupStudioAnime(topRated)[0];
                 if (!active || !top) return;
                 const fallback = top.anilist_banner_image || top.images?.jpg?.large_image_url || '';
@@ -71,7 +74,7 @@ function StudioCatalogue({ name, logo, sort, onSortChange }: { name: string; log
             }
         });
         return () => { active = false; };
-    }, [name, page, sort]);
+    }, [name, page, sort, studioId]);
 
     useEffect(() => {
         const sentinel = loadMoreRef.current;

@@ -433,14 +433,14 @@ const getNfContent = async (rawInput: string): Promise<LNChapterContent> => {
 };
 
 export const novelBinSource: LocalSourceAdapter<NovelBinDetails, LNChapterContent> & {
-    probeByTitles(titles: string[], expectedEdition?: 'light-novel' | 'web-novel' | 'unknown', queries?: string[]): Promise<string | null>;
+    probeByTitles(titles: string[], expectedEdition?: 'light-novel' | 'web-novel' | 'unknown', queries?: string[], only?: 'anf' | 'nf'): Promise<string | null>;
     getDetailsFast(input: string, chaptersOnly?: boolean, refresh?: boolean): Promise<NovelBinDetails>;
 } = {
     id: 'novelbin',
     kind: 'novel',
     name: 'AllNovelFull / NovelFire',
 
-    async probeByTitles(titles: string[], expectedEdition: 'light-novel' | 'web-novel' | 'unknown' = 'unknown', queries: string[] = []) {
+    async probeByTitles(titles: string[], expectedEdition: 'light-novel' | 'web-novel' | 'unknown' = 'unknown', queries: string[] = [], only?: 'anf' | 'nf') {
         const preferLightNovel = expectedEdition === 'light-novel';
         const slugs = buildCandidateSlugs(titles, preferLightNovel).slice(0, preferLightNovel ? 6 : 4);
         // Each provider advances independently. A blocked host cannot stall the other.
@@ -486,7 +486,7 @@ export const novelBinSource: LocalSourceAdapter<NovelBinDetails, LNChapterConten
             return null;
         };
         return new Promise<string | null>(resolve => {
-            let remaining = 2;
+            let remaining = only ? 1 : 2;
             const finish = (id: string | null) => {
                 remaining -= 1;
                 if (stopped || (!id && remaining > 0)) return;
@@ -498,7 +498,7 @@ export const novelBinSource: LocalSourceAdapter<NovelBinDetails, LNChapterConten
                 stopped = true;
                 resolve(null);
             }, 15_000);
-            for (const provider of ['anf', 'nf'] as const) {
+            for (const provider of only ? [only] : ['anf', 'nf'] as const) {
                 probe(provider).then(finish, () => finish(null));
             }
         });
@@ -507,24 +507,14 @@ export const novelBinSource: LocalSourceAdapter<NovelBinDetails, LNChapterConten
     async search(query) {
         const trimmed = query.trim();
         if (!/[A-Za-z0-9]/.test(trimmed)) return [];
-        const [anfResults, nfResults] = await Promise.all([
-            getText(`${ANF_BASE_URL}/search?keyword=${encodeURIComponent(trimmed)}`, { Referer: ANF_BASE_URL })
-                .then(parseAnfSearch)
-                .catch((error) => {
-                    console.warn(`[AllNovelFull] Search failed for "${trimmed}":`, error);
-                    return [] as NovelBinResult[];
-                }),
-            getText(`${NF_BASE_URL}/search?keyword=${encodeURIComponent(trimmed)}`, { Referer: NF_BASE_URL })
-                .then(parseNfSearch)
-                .catch((error) => {
-                    console.warn(`[NovelFire] Search failed for "${trimmed}":`, error);
-                    return [] as NovelBinResult[];
-                }),
-        ]);
-
-        return [...anfResults, ...nfResults].sort(
-            (left, right) => scoreTitle(trimmed, right.title) - scoreTitle(trimmed, left.title)
-        );
+        // Legacy nf: IDs remain readable, but do not block searches on NovelFire.
+        const results = await getText(`${ANF_BASE_URL}/search?keyword=${encodeURIComponent(trimmed)}`, { Referer: ANF_BASE_URL })
+            .then(parseAnfSearch)
+            .catch(error => {
+                console.warn('[NovGo] Search failed', error);
+                return [] as NovelBinResult[];
+            });
+        return results.sort((left, right) => scoreTitle(trimmed, right.title) - scoreTitle(trimmed, left.title));
     },
 
     async getDetailsFast(input, _chaptersOnly, refresh) {

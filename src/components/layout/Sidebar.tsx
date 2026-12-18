@@ -495,9 +495,6 @@ export default function Sidebar() {
                     {!location.pathname.startsWith('/search') && (
                         <div
                             className="yorumi-mobile-top-actions fixed right-4 z-[150] flex items-center gap-2 md:hidden"
-                            style={{
-                                top: 'calc(var(--yorumi-mode-banner-height, max(env(safe-area-inset-top, 0px), 16px)) + 0.5rem)',
-                            }}
                         >
                             <button
                                 type="button"

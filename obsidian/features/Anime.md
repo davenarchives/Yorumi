@@ -16,8 +16,8 @@ source_paths:
 
 ## Entry Points
 
-- Local home v44 renders AniList independently of AllManga recent releases. The provider initializes saved sections once and coalesces concurrent requests. A successful spotlight suppresses repeat home loads for one minute within the same season. Episode art starts near the viewport. Downloads still save episode metadata and thumbnails.
-- The home seasonal row uses `src/utils/animeSeason.ts` for the lineup, release-date window and cache keys. Preview the upcoming broadcast quarter one month early (December, March, June and September), using the premiere year. Recheck on app visibility changes and once a minute. Browse opens the same season/year.
+- Local home v45 renders AniList independently of AllManga recent releases. The provider initializes saved sections once and coalesces concurrent requests. A successful spotlight suppresses repeat home loads for one minute within the same season. Episode art starts near the viewport. Downloads still save episode metadata and thumbnails.
+- The home seasonal row uses `src/utils/animeSeason.ts` for the lineup, release-date window and cache keys. Use the local calendar quarter starting in January, April, July or October. Show only RELEASING titles from that season and year. Omit the year from the row heading and keep it in the Browse query and cache keys. Recheck on app visibility changes and once a minute. Browse opens the same season, year and airing status.
 
 - Mobile anime details hide the hero poster while preserving its vertical space, hide the round back action, and show episodes as compact thumbnail-and-metadata rows.
 
@@ -25,16 +25,16 @@ source_paths:
 
 - Explore fills the viewport below the desktop header without document scrolling. On mobile its feed leaves room for the system status area and a full-width black primary navigation bar. Fresh sessions start at the first available trailer; active trailers request sound, while adjacent trailers stay muted.
 
-- Continue Watching matches the home landscape carousel card size and logo overlay, and displays episode thumbnails using saved episode data or AniZip metadata, with anime artwork as fallback. Cards show an inset playback progress bar, season and episode labels, and remaining time when duration is available.
+- Continue Watching retains its full list at `/anime/continue-watching`. Back returns to the referring page. Continue Watching matches the home landscape carousel card size and logo overlay, and displays episode thumbnails using saved episode data or AniZip metadata, with anime artwork as fallback. Cards show an inset playback progress bar, season and episode labels, and remaining time when duration is available.
 
 - Top 10 Today ranks anime by AniList's latest available daily trend snapshot; Trending Now uses TMDB daily trending filtered to Japanese animation. Each row is omitted if its source is unavailable.
 - The anime home spotlight and its loading skeleton fill the viewport height, subject to minimum content height on short screens.
 - Season-chain candidate searches use the base franchise title while accepting only explicit prequel/sequel links; seasons with distinct AniList IDs are not collapsed merely because they share a TMDB show ID.
 - Studio catalogue sorting is fetched from AniList for Newest, Popular, or Top Rated. Company logos come from an exact-name TMDB company lookup when a TMDB token and logo are available, with the name as fallback; the backdrop remains from the top-rated title.
-- Studio cards display TV series and movies only. Related seasons and alternate movie editions are grouped using explicit AniList relationships; other formats can connect related seasons but are not shown as standalone cards.
+- Studio cards include TV series, TV shorts, films, ONAs and OVAs. Explicit AniList relationships group related seasons and alternate movie editions. If filtering would leave an empty studio, retain its unique titles.
 - Studio relation nodes include season title and artwork metadata for details navigation; older partial relation nodes are ignored when constructing season cards. Logo lookup uses TMDB IDs only for the TMDB-based backend endpoint and does not retain failed lookups.
 - Studio landscape cards use the same maximum width as anime home carousel cards; missing logo artwork leaves the image unobstructed and the title remains below it.
-- The home sidebar shows up to ten airing and upcoming titles in separately scrollable lists. Studio cards open `/anime/studio/:name`, whose AniList catalogue loads more pages automatically while scrolling; repeated IDs are removed, explicitly linked seasons are grouped across loaded pages, and the highest-ranked main title supplies the hero backdrop.
+- The home sidebar shows up to ten airing and upcoming titles in separately scrollable lists. Studio Ghibli follows MAPPA in the carousel. Home shows See all for Continue Watching and hides it for Studios. The directory route `/anime/studios` remains available. CatalogBackButton shares the mobile action offset and uses a bare icon. The directory loads 50 AniList records at a time, keeps animation studios, and sorts by favorites or search relevance. The URL stores the search term and the last 12 result sets are retained in memory for ten minutes. Directory links include the AniList studio ID for exact selection. Featured links still use name lookup. Studio cards open `/anime/studio/:name`, whose AniList catalogue loads more pages automatically while scrolling; repeated IDs are removed, explicitly linked seasons are grouped across loaded pages, and the highest-ranked main title supplies the hero backdrop.
 - `AnimeContext` owns shared anime data, episodes, progress, and cache coordination.
 - `AnimeDetailsPage` coordinates canonical identity, season navigation, metadata projection, and playback episode ownership.
 - Detail presentation is split under `src/features/anime/components/details`.

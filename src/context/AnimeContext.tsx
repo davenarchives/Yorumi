@@ -132,7 +132,7 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
     const [cachedSpotlightInit] = useState(() => readHomeCache<Anime[]>('spotlight', HOME_TTL_SPOTLIGHT));
     const [cachedLatestInit] = useState(() => readHomeCache<Anime[]>('latest-updates', HOME_TTL_LATEST));
     const [cachedTrendingInit] = useState(() => readHomeCache<Anime[]>('trending', HOME_TTL_TRENDING));
-    const seasonCacheKey = `popular-season-${getHomeSeason().key}`;
+    const seasonCacheKey = `airing-season-v2-${getHomeSeason().key}`;
     const [cachedSeasonInit] = useState(() => readHomeCache<Anime[]>(seasonCacheKey, HOME_TTL_SEASON));
     const [cachedMonthInit] = useState(() => readHomeCache<Anime[]>('popular-month', HOME_TTL_MONTH));
     const [cachedTopRatedInit] = useState(() => readHomeCache<Anime[]>('top-rated', HOME_TTL_SEASON));
@@ -561,7 +561,10 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
             setPopularSeason([]);
             setPopularSeasonLoading(true);
             void animeService.getPopularThisSeason(1, 24).then(({ data }) => {
-                if (active && current === key) setPopularSeason(data || []);
+                if (active && current === key) {
+                    setPopularSeason(data || []);
+                    if (data?.length) writeHomeCache(`airing-season-v2-${key}`, data);
+                }
             }).catch(console.warn).finally(() => {
                 if (active && current === key) setPopularSeasonLoading(false);
             });
@@ -625,7 +628,7 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
                 }
                 applied = true;
             }
-            if (seasonCacheKey === `popular-season-${getHomeSeason().key}` && Array.isArray(fast?.popularSeason) && fast.popularSeason.length > 0) {
+            if (seasonCacheKey === `airing-season-v2-${getHomeSeason().key}` && Array.isArray(fast?.popularSeason) && fast.popularSeason.length > 0) {
                 setPopularSeason(fast.popularSeason);
                 setPopularSeasonLoading(false);
                 writeHomeCache(seasonCacheKey, fast.popularSeason);
@@ -822,7 +825,7 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
             }
             try {
                 const pData = await animeService.getPopularThisSeason(1, 24);
-                if (pData?.data && seasonCacheKey === `popular-season-${getHomeSeason().key}`) {
+                if (pData?.data && seasonCacheKey === `airing-season-v2-${getHomeSeason().key}`) {
                     setPopularSeason(pData.data);
                     writeHomeCache(seasonCacheKey, pData.data);
                 }

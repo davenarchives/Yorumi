@@ -797,7 +797,11 @@ export function useManga() {
                 // Share the unified request's AniList lookup while chapter matching continues.
                 void mangaService.getMangaDetails(id).then(({ data }) => {
                     if (data && mangaRequest.current === request) {
-                        setSelectedManga({ ...seedManga, ...data });
+                        setSelectedManga(prev => ({
+                            ...seedManga, ...prev, ...data,
+                            scraper_id: prev?.scraper_id || data.scraper_id,
+                            readingProvider: prev?.readingProvider || data.readingProvider,
+                        }));
                         setMangaLoading(false);
                     }
                 }).catch(() => undefined);
@@ -863,6 +867,7 @@ export function useManga() {
                 return;
             }
 
+            if (Array.isArray(data.resolvedChapters) && !data.resolvedChapters.length) return;
             const scraperId = String(data.scraper_id || '').trim()
                 || (typeof data.mal_id === 'string' ? String(data.mal_id).trim() : '')
                 || (typeof data.id === 'string' ? String(data.id).trim() : '');

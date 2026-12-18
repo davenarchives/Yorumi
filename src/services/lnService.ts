@@ -1,3 +1,6 @@
+import { coolContent, coolDetails, findCool } from '../platform/sources/novelcool';
+import { buddyContent, buddyDetails, findBuddy } from '../platform/sources/reading';
+import { resolveReading, type Source } from './readingSources';
 import { matchesSearchTitle } from '../utils/searchIntelligence';
 import axios from 'axios';
 import type { LightNovel, LNChapter, LNChapterContent, NovelEditionKind } from '../types/ln';
@@ -145,7 +148,7 @@ export const lnService = {
         return getOfflineData<LightNovel[]>('ln_spotlight_v2') || [];
     },
     peekLatestUpdates(): LightNovel[] {
-        return getOfflineData<LightNovel[]>('ln_latest_v2') || [];
+        return getOfflineData<LightNovel[]>('ln_latest_anilist_v4') || [];
     },
     peekPopular(page: number = 1): LightNovel[] {
         return getOfflineData<LightNovel[]>(`ln_popular_v2_${page}`) || [];
@@ -202,9 +205,8 @@ export const lnService = {
         });
     },
 
-    // 2. Latest LN Updates / Trending
     async getLatestUpdates(): Promise<LightNovel[]> {
-        return fetchWithOfflineFallback('ln_latest_v2', async () => {
+        return fetchWithOfflineFallback('ln_latest_anilist_v4', async () => {
             const query = `
                 query {
                     Page(page: 1, perPage: 24) {
@@ -446,6 +448,28 @@ export const lnService = {
         });
     },
 
+    async resolveReadingList(id: string, titles: string[], known: string, choice: Source, refresh: boolean) {
+        const names = [...new Set(titles.map(title => title.trim()).filter(Boolean))];
+        const edition = detectNovelEdition(names.join(' '));
+        const hint = known.startsWith('cool:') ? 'cool' : known.startsWith('buddy:') ? 'buddy' : 'anf';
+        return resolveReading('ln', id + ':' + names.join('|'), choice, async source => {
+            let scraperId = known.startsWith(source + ':') ? known : '';
+            if (!scraperId && source === 'anf' && known.startsWith('nb:')) scraperId = 'anf:' + known.slice(3);
+            if (!scraperId && names.length) {
+                if (source === 'buddy') scraperId = await findBuddy(names) || '';
+                if (source === 'cool') scraperId = await findCool(names) || '';
+                if (source === 'anf') {
+                    scraperId = await novelBinSource.probeByTitles(names, edition === 'unknown' ? 'light-novel' : edition,
+                        names.slice(0, 3).map(title => title.replace(/\s*\([^)]*\)/g, '').trim()), source) || '';
+                }
+            }
+            if (!scraperId) return null;
+            const details = await lnService.getScraperNovelDetails(scraperId, refresh, true);
+            if (!details?.chapters.length) return null;
+            return { ...details, scraperId };
+        }, hint);
+    },
+
     // 8. Backend Integration: Resolve AniList title to backend scraper novel ID
     async resolveScraperId(titles: string[], expectedEdition: NovelEditionKind = 'light-novel'): Promise<string | null> {
         const latinTitles = [...new Set(titles.map((value) => String(value || '').trim()).filter((value) => /[A-Za-z0-9]/.test(value)))];
@@ -460,7 +484,7 @@ export const lnService = {
             return String(curatedHit.scraper_id);
         }
 
-        const key = `ln_v8_resolve_${expectedEdition}_${latinTitles.join('_')}`;
+        const key = `ln_v9_resolve_${expectedEdition}_${latinTitles.join('_')}`;
         const memCached = cacheMap.get(key);
         if (memCached && Date.now() - memCached.timestamp < CACHE_TTL && memCached.data) {
             return memCached.data as string;
@@ -488,7 +512,8 @@ export const lnService = {
                     if (colonBase.length >= 4 && colonBase !== title) addQuery(colonBase);
                 }
 
-                const resolved = await novelBinSource.probeByTitles(latinTitles, expectedEdition, searchQueries.slice(0, 4));
+                const resolved = await novelBinSource.probeByTitles(latinTitles, expectedEdition, searchQueries.slice(0, 4), 'anf')
+                    || await findCool(latinTitles);
                 if (resolved) cacheMap.set(key, { data: resolved, timestamp: Date.now() });
                 return resolved;
             }
@@ -529,7 +554,9 @@ export const lnService = {
             async () => {
                 if (USES_LOCAL_SOURCES) {
                     try {
-                        const details = await novelBinSource.getDetailsFast(scraperId, chaptersOnly, refresh);
+                        const details = scraperId.startsWith('cool:') ? await coolDetails(scraperId, refresh) : scraperId.startsWith('buddy:')
+                            ? await buddyDetails(scraperId)
+                            : await novelBinSource.getDetailsFast(scraperId, chaptersOnly, refresh);
                         const payload = {
                             ...details,
                             chapters: details.chapters.map((chapter) => ({
@@ -587,10 +614,10 @@ export const lnService = {
         return fetchWithOfflineFallback(`ln_v4_content_${chapterId}`, async () => {
             if (USES_LOCAL_SOURCES) {
                 try {
-                    const chapter = await novelBinSource.getContent(chapterId);
+                    const chapter = chapterId.startsWith('cool:') ? await coolContent(chapterId) : chapterId.startsWith('buddy:') ? await buddyContent(chapterId) : await novelBinSource.getContent(chapterId);
                     return chapter.content?.trim() ? {
                         ...chapter,
-                        provider: 'novelbin',
+                        provider: chapterId.startsWith('cool:') ? 'NovelCool' : chapterId.startsWith('buddy:') ? 'NovelBuddy' : chapterId.startsWith('nf:') ? 'NovelFire' : 'NovGo',
                         providerId: chapter.id,
                         editionId: chapter.novelId,
                         availability: 'readable',
@@ -622,7 +649,7 @@ export const lnService = {
     async searchNovels(query: string): Promise<LightNovel[]> {
         const trimmed = query.trim();
         if (!trimmed) return [];
-        return fetchWithOfflineFallback(`ln_v3_search_unified_${trimmed}`, async () => {
+        return fetchWithOfflineFallback(`ln_v4_search_unified_${trimmed}`, async () => {
             const gqlQuery = `
                 query($search: String) {
                     Page(page: 1, perPage: 16) {

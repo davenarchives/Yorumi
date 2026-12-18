@@ -1,4 +1,5 @@
-import { ArrowLeft, X } from 'lucide-react';
+import CatalogBackButton from '../../../components/ui/CatalogBackButton';
+import { X } from 'lucide-react';
 import Carousel from '../../../components/ui/Carousel';
 import type { ReadProgress } from '../../../utils/storage';
 
@@ -21,7 +22,7 @@ export default function MangaContinueReading({
     onBack,
     gridColumns,
 }: MangaContinueReadingProps) {
-    if (items.length === 0) return null;
+    if (items.length === 0 && variant !== 'page') return null;
 
     // Deduplicate history by title/id (same as MangaContinueReadingPage)
     const seen = new Set<string>();
@@ -35,16 +36,8 @@ export default function MangaContinueReading({
     if (variant === 'page') {
         return (
             <div className="pb-12 min-h-screen">
-                <div className="flex items-center gap-4 mb-8">
-                    <button
-                        onClick={onBack}
-                        className="p-2 rounded-full bg-white/5 hover:bg-white/10 transition-colors"
-                    >
-                        <ArrowLeft className="w-5 h-5 text-white" />
-                    </button>
-                    <h2 className="text-2xl font-black text-white tracking-wide uppercase">Continue Reading</h2>
-                </div>
-
+                <CatalogBackButton onBack={onBack}>Continue Reading</CatalogBackButton>
+                {!items.length && <p className="text-white/60">No chapters to continue yet.</p>}
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-6">
                     {dedupedItems.map((item) => (
                         <div

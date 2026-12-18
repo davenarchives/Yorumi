@@ -19,6 +19,8 @@ source_paths:
 
 ## Library and recovery
 
+- Download discovery, episode availability and playback use `hasUsableDownloadedMedia` in `downloadService.ts`. A legacy file path may have no recorded byte count. Treat a missing size as unknown and reject an explicitly empty file or blob. Test the player from Library as well as decoding the raw file.
+
 - Anime and manga share a cursor-based IndexedDB index per store. Library rows omit video blobs, subtitle payloads, HLS ranges and chapter pages. Playback, reading and export retrieve individual records. Cover lookups are deduplicated and batched.
 - The download hooks register anime batches before stream resolution and keep series names and covers across progress updates. Each timer removes only its own attempt. Manga and LN batches run two chapter workers each. Manga uses four page workers per active chapter and retries failed transfers. A missing page fails the chapter. Cancelling queued work suppresses it before dispatch.
 - LN lists index metadata through `downloadIndex.ts` with native mirroring disabled because the native chapters catalog is for manga. Fetch the full chapter on demand for reading or exporting. The LN database retains its existing schema.
@@ -68,3 +70,9 @@ source_paths:
 - Clean abandoned desktop staging files safely on startup.
 
 See [[platforms/Android and Mobile]], and [[data/Storage Caches and Persistence]].
+
+## v5.1 preview
+
+Android Tauri retains the previous app-specific media paths and catalog via NativeModule. The audit package has separate files. The WebView importer copies offline indexes before the library mounts.
+
+Completed downloads repair missing watch/read list entries once per format on the first nonempty load. Exclude Vault records and match aliases using seriesIdentity. Preserve existing status and progress. The marker prevents a later manual removal from being reversed. The repair reads metadata only.

@@ -6,6 +6,7 @@ pub mod manga;
 pub mod novel;
 pub mod storage;
 pub mod reading_export;
+pub mod reading;
 #[cfg(not(mobile))]
 pub mod discord;
 #[cfg(not(mobile))]
