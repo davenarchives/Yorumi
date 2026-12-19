@@ -70,7 +70,11 @@ public final class Check extends Instrumentation {
                 throw new Exception("Requires a disposable emulator");
             boolean seed = mode.equals("seed");
             String version = getTargetContext().getPackageManager().getPackageInfo("com.yorumi.app", 0).versionName;
-            if (!(seed || mode.equals("baseline") ? "5.0.9" : "5.1.1").equals(version)) throw new Exception("Unexpected version");
+            boolean baseline = seed || mode.equals("baseline");
+            boolean supportedBaseline = "5.0.9".equals(version) || "5.1.0".equals(version);
+            if (baseline ? !supportedBaseline : !"5.1.1".equals(version)) {
+                throw new Exception("Unexpected version " + version);
+            }
             File root = new File(getTargetContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Yorumi");
             for (String name : new String[]{"Anime/upgrade/1.mp4","Manga/upgrade/c1/001.png","LightNovels/upgrade/1.html"}) {
                 File file = new File(root, name);
@@ -98,7 +102,8 @@ public final class Check extends Instrumentation {
             Thread.sleep(1500);
             String js = new String(asset("fixture.js"), java.nio.charset.StandardCharsets.UTF_8);
             eval("window.qaResult=null;(" + js + ")(" + JSONObject.quote(mode) + "," +
-                JSONObject.quote(root.getAbsolutePath()) + ").then(x=>window.qaResult=x,e=>window.qaResult='FAIL '+e.message)");
+                JSONObject.quote(root.getAbsolutePath()) + "," + JSONObject.quote(version) +
+                ").then(x=>window.qaResult=x,e=>window.qaResult='FAIL '+e.message)");
             String response = "null";
             for (int i = 0; i < 90 && "null".equals(response); i++) {
                 Thread.sleep(400);
@@ -108,6 +113,8 @@ public final class Check extends Instrumentation {
             if (response == null || !response.startsWith("\"PASS ")) throw new Exception("Web checks failed");
             result.putString("version", version);
             result.putString("files", "3 exact matches");
+            // Let WebView persist localStorage before the harness force-stops the seed process.
+            if (seed) Thread.sleep(8000);
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("failure", error.toString());

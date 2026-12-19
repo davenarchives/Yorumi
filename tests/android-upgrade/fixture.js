@@ -1,4 +1,4 @@
-async (mode, root) => {
+async (mode, root, version) => {
     const seed = mode === 'seed';
     const upgraded = mode === 'verify';
     const assert = (ok, label) => { if (!ok) throw Error(label); };
@@ -19,7 +19,7 @@ async (mode, root) => {
         yorumi_chapter_history: {'30013':['c1','c3']},
         yorumi_recent_searches_global_v1: ['Yorumi upgrade fixture'],
     };
-    assert(location.origin === (upgraded ? 'http://tauri.localhost' : 'http://localhost'), 'wrong origin ' + location.origin);
+    assert(location.origin === (version === '5.0.9' ? 'http://localhost' : 'http://tauri.localhost'), 'wrong origin ' + location.origin);
     for (const [key, data] of Object.entries(prefs)) {
         const expected = typeof data === 'string' ? data : JSON.stringify(data);
         if (seed) localStorage.setItem(key, expected);
