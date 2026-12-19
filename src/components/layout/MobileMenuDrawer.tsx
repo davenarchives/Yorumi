@@ -315,8 +315,8 @@ export default function MobileMenuDrawer({
             className="fixed inset-x-0 bottom-0 z-[2147483615] flex justify-end"
             style={{
                 top: isDesktopAppBar
-                    ? 'calc(2rem + var(--yorumi-mode-banner-height, 0px))'
-                    : 'var(--yorumi-mode-banner-height, 0px)',
+                    ? '2rem'
+                    : '0px',
                 backgroundColor: visible ? 'rgba(0, 0, 0, 0.55)' : 'rgba(0, 0, 0, 0)',
                 transition: shouldSkipOpenAnimRef.current ? 'none' : `background-color ${DRAWER_TRANSITION_MS}ms ease-out`,
             }}
@@ -333,7 +333,7 @@ export default function MobileMenuDrawer({
                 ref={drawerRef}
                 className="flex h-full w-[84vw] max-w-[340px] flex-col bg-[#0d0e14]/95 backdrop-blur-sm text-white border-l border-white/10 pb-[max(env(safe-area-inset-bottom,0px),16px)] will-change-transform"
                 style={{
-                    paddingTop: downloadedOnly ? '8px' : 'max(env(safe-area-inset-top, 0px), 16px)',
+                    paddingTop: 'max(env(safe-area-inset-top, 0px), 16px)',
                     transform: visible ? 'translateX(0px)' : 'translateX(100%)',
                     transition: shouldSkipOpenAnimRef.current ? 'none' : `transform ${DRAWER_TRANSITION_MS}ms ${DRAWER_EASING}`,
                 }}
@@ -448,8 +448,8 @@ export default function MobileMenuDrawer({
                     className="fixed right-0 bottom-0 z-[2147483616] flex w-[84vw] max-w-[340px] flex-col border-l border-white/10 bg-[#0d0e14]/95 backdrop-blur-sm text-white shadow-2xl shadow-black/80 will-change-transform"
                     style={{
                         top: isDesktopAppBar
-                            ? 'calc(2rem + var(--yorumi-mode-banner-height, 0px))'
-                            : 'var(--yorumi-mode-banner-height, 0px)',
+                            ? '2rem'
+                            : '0px',
                         transform: subpageVisible && visible ? 'translateX(0px)' : 'translateX(100%)',
                         transition: `transform ${DRAWER_TRANSITION_MS}ms ${DRAWER_EASING}`,
                     }}

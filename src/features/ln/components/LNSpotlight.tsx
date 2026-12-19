@@ -1,3 +1,4 @@
+import { useContinueLNReading } from '../../../hooks/useContinueLNReading';
 import { useEffect, useMemo, useState } from 'react';
 import { lnService } from '../../../services/lnService';
 import type { LightNovel } from '../../../types/ln';
@@ -12,6 +13,7 @@ interface LNSpotlightProps {
 }
 
 export default function LNSpotlight({ onLNClick, onBackdropChange }: LNSpotlightProps) {
+    const { continueReadingList } = useContinueLNReading();
     const { language } = useTitleLanguage();
     const initialSpotlight = lnService.peekSpotlight();
     const [lns, setLns] = useState<LightNovel[]>(initialSpotlight);
@@ -47,6 +49,8 @@ export default function LNSpotlight({ onLNClick, onBackdropChange }: LNSpotlight
 
     const items = useMemo(() => display.map((ln, index) => ({
         key: String(ln.id || index),
+        canResume: continueReadingList.some(entry =>
+            String(entry.novelId) === String(ln.id) || String(entry.novelId) === ln.scraper_id),
         title: getDisplayTitle(ln, language),
         cover: ln.images?.jpg?.large_image_url || ln.images?.jpg?.image_url || '',
         banner: ln.bannerImage && ln.bannerImage !== ln.images?.jpg?.large_image_url && ln.bannerImage !== ln.images?.jpg?.image_url ? ln.bannerImage : undefined,
@@ -57,7 +61,7 @@ export default function LNSpotlight({ onLNClick, onBackdropChange }: LNSpotlight
             ...(ln.author && ln.author !== 'Unknown Author' ? [ln.author] : []),
             ...(ln.chapters ? [{ label: `${ln.chapters} chapters`, desktopOnly: true }] : []),
         ],
-    })), [display, language]);
+    })), [display, continueReadingList, language]);
 
     if (loading && lns.length === 0) return <SpotlightSkeleton variant="ln" />;
 

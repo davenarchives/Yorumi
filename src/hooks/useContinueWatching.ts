@@ -10,9 +10,33 @@ interface PlaybackProgress {
     durationSeconds?: number;
 }
 
+// Details and Spotlight only need local history, without episode metadata requests.
+export function useWatchHistory() {
+    const [continueWatchingList, setContinueWatchingList] = useState<WatchProgress[]>(() => storage.getContinueWatching());
+    const reload = useCallback(() => {
+        setContinueWatchingList(storage.getContinueWatching());
+    }, []);
+
+    useEffect(() => {
+        window.addEventListener('yorumi-storage-updated', reload);
+        return () => window.removeEventListener('yorumi-storage-updated', reload);
+    }, [reload]);
+
+    return { continueWatchingList };
+}
+
+export function findWatchResume(history: WatchProgress[], anime: Anime) {
+    return history.find(item => {
+        if (!(item.episodeNumber > 0)) return false;
+        if (item.anilistId && anime.id) return String(item.anilistId) === String(anime.id);
+        if (item.malId && anime.mal_id) return String(item.malId) === String(anime.mal_id);
+        return item.animeId === String(anime.mal_id || anime.id);
+    });
+}
+
 export function useContinueWatching() {
     const { recordActivity } = useActivityHistory();
-    const [continueWatchingList, setContinueWatchingList] = useState<WatchProgress[]>(() => storage.getContinueWatching());
+    const { continueWatchingList } = useWatchHistory();
     const [episodeMetadata, setEpisodeMetadata] = useState<Record<string, AnimeMetadataPayload>>({});
 
     useEffect(() => {
@@ -43,15 +67,6 @@ export function useContinueWatching() {
             seasonEpisodeNumber: item.seasonEpisodeNumber ?? meta?.episodeNumber,
         };
     }), [continueWatchingList, episodeMetadata]);
-
-    const reload = useCallback(() => {
-        setContinueWatchingList(storage.getContinueWatching());
-    }, []);
-
-    useEffect(() => {
-        window.addEventListener('yorumi-storage-updated', reload);
-        return () => window.removeEventListener('yorumi-storage-updated', reload);
-    }, [reload]);
 
     const saveProgress = useCallback(async (anime: Anime, episode: Episode, playback?: PlaybackProgress) => {
         const image = anime.anilist_banner_image || anime.images?.jpg?.large_image_url || '';

@@ -3,6 +3,7 @@ import { getHomeSeason } from '../utils/animeSeason';
 import axios from "axios";
 import type { Anime } from "../types/anime";
 import { API_BASE, USES_LOCAL_SOURCES } from "../config/api";
+import { getLocalMiruroStreams } from "../platform/sources/miruro";
 import { getLocalHiAnimeStreams } from "../platform/sources/hianime";
 import type { StudioSort, AnimeBrowseOptions } from '../platform/sources/anilistAnime';
 import { getLocalAllMangaLatestUpdates } from "../platform/sources/allmangaAnime";
@@ -413,7 +414,7 @@ const scraperSearchCache = new Map<string, { data: any[]; timestamp: number }>()
 const SCRAPER_SEARCH_TTL = 5 * 60 * 1000;
 const AZ_LIST_CACHE_TTL = 10 * 60 * 1000;
 const PERSISTED_CACHE_PREFIX = 'yorumi_api_cache_v11';
-const STREAM_CACHE_VERSION = 'v27';
+const STREAM_CACHE_VERSION = 'v28';
 const PERSISTED_STREAM_CACHE_PREFIX = `yorumi_stream_cache_${STREAM_CACHE_VERSION}`;
 
 const readPersistedCache = (key: string, ttl: number) => {
@@ -833,10 +834,10 @@ export const animeService = {
         return getCached(getAnimeDetailsFastCacheKey(id), DETAIL_CACHE_TTL);
     },
 
-    async getHomeFastData() {
+    async getHomeFastData(refresh = false) {
         const current = getHomeSeason();
         const cacheKey = `home-fast-data-v45-${current.key}`;
-        const cached = getCached(cacheKey, DETAIL_CACHE_TTL);
+        const cached = refresh ? undefined : getCached(cacheKey, DETAIL_CACHE_TTL);
         if (cached) return cached;
 
         if (inFlightRequests.has(cacheKey)) {
@@ -1859,11 +1860,11 @@ export const animeService = {
         const provider = rawProvider === 'frieren' ? 'hianime'
             : (rawProvider === 'stark' || rawProvider === 'start') ? 'anikoto'
             : rawProvider === 'fern' ? 'animegg'
-            : rawProvider === 'himmel' ? 'reanime'
+            : (rawProvider === 'himmel' || rawProvider === 'reanime') ? 'miruro'
             : rawProvider;
         const lookupScope = getStreamLookupCacheScope({ ...options, provider });
         const scopedEpisodeSession = lookupScope ? `${episodeSession}:${lookupScope}` : episodeSession;
-        const effectiveProvider = USES_LOCAL_SOURCES ? 'mobile_local' : provider;
+        const effectiveProvider = USES_LOCAL_SOURCES && provider !== 'miruro' ? 'mobile_local' : provider;
         const cacheKey = getStreamCacheKey(animeSession, scopedEpisodeSession, effectiveProvider);
         const cached = getCachedStream(cacheKey);
         if (cached) return cached;
@@ -1875,16 +1876,21 @@ export const animeService = {
         const fetchPromise = (async () => {
             try {
                 if (USES_LOCAL_SOURCES) {
-                    const localStreams = await getLocalHiAnimeStreams(
-                        options?.title || animeSession,
-                        Number(options?.episodeNumber || 1),
-                        options?.titles || [],
-                        // Zoko's direct route is MAL-keyed. Passing an AniList
-                        // ID here can resolve a different title with a valid
-                        // response, leaving the player stuck on the wrong media.
-                        options?.malId,
-                        options?.anilistId,
-                    );
+                    const localStreams = provider === 'miruro'
+                        ? await getLocalMiruroStreams(
+                            Number(options?.anilistId || animeSession.replace(/^al-/, '')),
+                            Number(options?.episodeNumber || 1), options?.title || '',
+                        )
+                        : await getLocalHiAnimeStreams(
+                            options?.title || animeSession,
+                            Number(options?.episodeNumber || 1),
+                            options?.titles || [],
+                            // Zoko's direct route is MAL-keyed. Passing an AniList
+                            // ID here can resolve a different title with a valid
+                            // response, leaving the player stuck on the wrong media.
+                            options?.malId,
+                            options?.anilistId,
+                        );
                     if (Array.isArray(localStreams) && localStreams.length > 0) {
                         setCachedStream(cacheKey, localStreams);
                     }
@@ -1946,9 +1952,9 @@ export const animeService = {
         const normalizedProvider = rawProvider === 'frieren' ? 'hianime'
             : (rawProvider === 'stark' || rawProvider === 'start') ? 'anikoto'
             : rawProvider === 'fern' ? 'animegg'
-            : rawProvider === 'himmel' ? 'reanime'
+            : (rawProvider === 'himmel' || rawProvider === 'reanime') ? 'miruro'
             : rawProvider;
-        const effectiveProvider = USES_LOCAL_SOURCES ? 'mobile_local' : normalizedProvider;
+        const effectiveProvider = USES_LOCAL_SOURCES && normalizedProvider !== 'miruro' ? 'mobile_local' : normalizedProvider;
 
         if (episodeSession) {
             clearCachedStream(getStreamCacheKey(animeSession, episodeSession, effectiveProvider));

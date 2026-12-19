@@ -2,7 +2,7 @@
 
 Run `npm run android:audit` for the isolated ARM64 Tauri debug build. For release use `npm run android:build:release`. The preparation script recreates the Android overlay under the generated project. Edit the tracked sources under src-tauri/mobile and android/app/src/main.
 
-Before tagging, upgrade a disposable seeded v5.0.9 install with the same signing identity. Confirm history, library, cover art, chapter contents and video playback offline after two launches. Keep v5.1.0 off the iOS release and feed until the same check passes on a signed iPhone upgrade. The separate audit package cannot perform this check.
+Before tagging, upgrade a disposable seeded v5.0.9 install with the same signing identity. Confirm history, library, cover art, chapter contents and video playback offline after two launches. Keep v5.1.1 off the iOS release and feed until the same check passes on a signed iPhone upgrade. The separate audit package cannot perform this check.
 
 ## Android secrets
 
@@ -15,7 +15,7 @@ Generate the base64 value without line wrapping and add it as a GitHub Actions r
 
 ## Publishing
 
-Tag only after device approval. Each workflow reads RELEASE_NOTES_<tag>.md. Android tags require the original signing key and verify the certificate against release-assets/Yorumi.apk. The iOS workflow creates an unsigned device IPA and a simulator bundle on macOS. For v5.1.0 keep those iOS builds in Actions only. Update the website download tag once Android and desktop downloads are verified. Keep the iOS link and feed on v5.0.9.
+Tag only after device approval. Each workflow reads RELEASE_NOTES_<tag>.md. Android tags require the original signing key and verify the certificate against release-assets/Yorumi.apk. The iOS workflow creates an unsigned device IPA and a simulator bundle on macOS. For v5.1.1 keep those iOS builds in Actions only. Leave IOS_RELEASE_APPROVED_TAG unset until signed upgrade testing passes. Update the website download tag once Android and desktop downloads are verified. Keep the iOS link and feed on v5.0.9.
 
 ## v5.1.0 verification
 

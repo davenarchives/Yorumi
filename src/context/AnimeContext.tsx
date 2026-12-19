@@ -78,7 +78,7 @@ interface AnimeContextType {
     loadMoreViewAll: () => void;
     prefetchEpisodes: (anime: Anime) => void;
     prefetchPage: (page: number) => void;
-    fetchHomeData: () => Promise<void>;
+    fetchHomeData: (refresh?: boolean) => Promise<void>;
 
     // Continue Watching
     continueWatchingList: any[];
@@ -580,10 +580,10 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
 
     const homeRequest = useRef<{ key: string; promise: Promise<void> } | null>(null);
     const lastBundle = useRef({ key: '', at: 0 });
-    const fetchHomeData = async () => {
+    const fetchHomeData = async (refresh = false) => {
         if (homeRequest.current?.key === seasonCacheKey) return homeRequest.current.promise;
-        if (lastBundle.current.key === seasonCacheKey && Date.now() - lastBundle.current.at < 60_000) return;
-        const promise = loadHomeData();
+        if (!refresh && lastBundle.current.key === seasonCacheKey && Date.now() - lastBundle.current.at < 60_000) return;
+        const promise = loadHomeData(refresh);
         homeRequest.current = { key: seasonCacheKey, promise };
         try {
             await promise;
@@ -592,7 +592,7 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
         }
     };
 
-    const loadHomeData = async () => {
+    const loadHomeData = async (refresh: boolean) => {
         const HOME_TTL = {
             spotlight: 10 * 60 * 1000,
             latestUpdates: 10 * 60 * 1000,
@@ -724,7 +724,7 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
             && Array.isArray(fast?.topTenMonth) && fast.topTenMonth.length > 0;
 
         // Try fast bundle with a short budget; don't stall fallback path.
-        const fastBundlePromise = animeService.getHomeFastData()
+        const fastBundlePromise = animeService.getHomeFastData(refresh)
             .then((fast) => {
                 if (applyFastHomeData(fast) && hasAnimeItems(fast?.spotlightAnime)) {
                     lastBundle.current = { key: seasonCacheKey, at: Date.now() };

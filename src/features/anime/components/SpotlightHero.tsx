@@ -1,3 +1,4 @@
+import { findWatchResume, useWatchHistory } from '../../../hooks/useContinueWatching';
 import SpotlightMetadata from '../../../components/ui/SpotlightMetadata';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import useEmblaCarousel from 'embla-carousel-react';
@@ -16,7 +17,7 @@ interface SpotlightHeroProps {
     animeList: Anime[];
     isLoading?: boolean;
     onAnimeClick: (anime: Anime) => void;
-    onWatchClick: (anime: Anime) => void;
+    onWatchClick: (anime: Anime, episodeNumber?: number, startSeconds?: number) => void;
     onAnimeHover?: (anime: Anime) => void;
     onBackdropChange?: (backdropUrl: string) => void;
 }
@@ -258,6 +259,7 @@ const SpotlightHero: React.FC<SpotlightHeroProps> = ({
         if (backdrop) onBackdropChange?.(getDisplayImageUrl(backdrop));
     }, [animeList, settledIndex, detailsById, tmdbBackdrops, onBackdropChange, isDesktop]);
 
+    const { continueWatchingList } = useWatchHistory();
     if (isLoading || animeList.length === 0) {
         return <SpotlightSkeleton />;
     }
@@ -274,6 +276,7 @@ const SpotlightHero: React.FC<SpotlightHeroProps> = ({
         }
         : activeRaw;
 
+    const resume = findWatchResume(continueWatchingList, activeAnime);
     const activeKey = getAnimeKey(activeRaw);
     const displayTitle = getDisplayTitle(activeAnime as unknown as Record<string, unknown>, language);
     const displayBackground = getDisplayImageUrl(
@@ -363,12 +366,12 @@ const SpotlightHero: React.FC<SpotlightHeroProps> = ({
                                 style={{ maxHeight: isDesktop ? '200px' : '132px' }}
                             />
                         </div>
-                        <div className="flex h-[112px] flex-col items-center text-center md:h-auto md:items-start md:text-left">
+                        <div className="flex min-h-[112px] flex-col items-center text-center md:min-h-0 md:items-start md:text-left">
                             {/* Metadata Row: Circular Score Ring • Year • Animation • TV-14 */}
                             <div className="flex justify-center md:justify-start"><SpotlightMetadata score={numericScore} details={[releaseYear, primaryGenre]} chip={contentRating} /></div>
 
                             {/* Larger, Crisper Synopsis matching Figma */}
-                            <p className="text-white text-base sm:text-lg md:text-[20px] lg:text-[21px] font-semibold line-clamp-2 md:line-clamp-3 max-w-xl md:max-w-[740px] lg:max-w-[780px] leading-[1.42] mb-5 md:mb-8">
+                            <p className="text-white text-base sm:text-lg md:text-[20px] lg:text-[21px] font-semibold shrink-0 break-words line-clamp-2 md:line-clamp-3 max-w-xl md:max-w-[740px] lg:max-w-[780px] leading-[1.42] mb-5 md:mb-8">
                                 {activeAnime.synopsis || 'No synopsis available.'}
                             </p>
                         </div>
@@ -379,7 +382,7 @@ const SpotlightHero: React.FC<SpotlightHeroProps> = ({
                                         onClick={() => onWatchClick({
                                             ...activeAnime,
                                             anilist_banner_image: displayBackground || activeAnime.anilist_banner_image,
-                                        })}
+                                        }, resume?.episodeNumber, resume?.positionSeconds)}
                                         className="h-12 sm:h-14 md:h-[58px] min-w-0 flex-1 sm:min-w-[170px] md:min-w-[190px] md:flex-none px-5 md:px-10 rounded-full bg-white hover:bg-white/90 text-black md:bg-[#0596ff] md:hover:bg-[#1aa3ff] md:text-white font-bold flex items-center justify-center gap-2.5 hover:scale-105 active:scale-95 transition-all duration-200 text-base sm:text-lg md:text-[20px]"
                                     >
                                         <svg
@@ -393,7 +396,7 @@ const SpotlightHero: React.FC<SpotlightHeroProps> = ({
                                         >
                                             <polygon points="6 3 20 12 6 21 6 3" />
                                         </svg>
-                                        <span>Play</span>
+                                        <span>{resume ? 'Resume' : 'Play'}</span>
                                     </button>
                                     <button
                                         type="button"

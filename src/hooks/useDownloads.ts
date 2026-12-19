@@ -14,6 +14,15 @@ const activeDownloadsMap = new Map<string, ActiveDownloadProgress>();
 const listeners = new Set<() => void>();
 let animeDownloadQueue: Promise<void> = Promise.resolve();
 
+// A page reload discards queued requests and the completion handler that
+// records a finished native file in IndexedDB.
+export function hasPendingAnimeDownloads() {
+    for (const item of activeDownloadsMap.values()) {
+        if (['queued', 'downloading', 'paused', 'saving'].includes(item.status)) return true;
+    }
+    return false;
+}
+
 function notifyListeners() {
     listeners.forEach((fn) => fn());
 }

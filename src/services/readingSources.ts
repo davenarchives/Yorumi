@@ -1,12 +1,12 @@
 import { setLocalStorageWithCleanup } from '../utils/localStorageQuota';
 export const sourceLabels = {
     auto: 'Source', mangakatana: 'Zoro', comizy: 'Levi', dex: 'Denji',
-    anf: 'Maomao', cool: 'Violet', buddy: 'Klein',
+    anf: 'Maomao', cool: 'Violet', buddy: 'Klein', bt: 'Chitanda',
 };
 export type Source = keyof typeof sourceLabels;
 export const providers = {
     manga: ['mangakatana', 'comizy', 'dex'],
-    ln: ['anf', 'buddy', 'cool'],
+    ln: ['anf', 'buddy', 'cool', 'bt'],
 } as const;
 export type Format = keyof typeof providers;
 

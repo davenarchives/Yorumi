@@ -3,8 +3,10 @@ import { androidCall, tauriAndroid } from './platform/tauri/android';
 
 async function start() {
     const root = document.getElementById('root')!;
+    const migrationNotice = window.setTimeout(() => {
+        root.textContent = 'Restoring your library…';
+    }, 800);
     try {
-        root.textContent = 'Opening your library...';
         await migrateMobileData();
     } catch (error) {
         console.error('Library import failed', error);
@@ -14,6 +16,8 @@ async function start() {
         retry.onclick = () => window.location.reload();
         root.append(retry);
         return;
+    } finally {
+        window.clearTimeout(migrationNotice);
     }
     await import('./bootstrap');
     if (tauriAndroid()) void androidCall('ready');

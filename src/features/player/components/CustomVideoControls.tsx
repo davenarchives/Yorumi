@@ -1,5 +1,7 @@
+import MobilePlayerSettings from './MobilePlayerSettings';
+import AnimeAudioPicker from '../../../components/ui/AnimeAudioPicker';
 import { useEffect, useState, useRef, useCallback } from 'react';
-import { Play, Pause, SkipBack, SkipForward, FastForward, Volume2, VolumeX, Settings, Maximize, Minimize, Mic, Gauge, Video, ChevronLeft, CheckCircle2, Circle, X, RotateCcw, RotateCw, Captions, Lock, Unlock, ListVideo, Server, Check, Cast } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, FastForward, Volume2, VolumeX, Settings, Maximize, Minimize, Gauge, Video, ChevronLeft, CheckCircle2, Circle, X, RotateCcw, RotateCw, Captions, Lock, Unlock, ListVideo, Server, Check, Cast } from 'lucide-react';
 import type { StreamServerKey } from '../../../hooks/useStreams';
 import type { StreamLink, SubtitleTrack } from '../../../types/stream';
 import type { SkipTimestamp } from '../../../services/skipTimestamps';
@@ -121,6 +123,7 @@ export default function CustomVideoControls({
     mode = 'full',
     onMiniClose,
     onMiniExpand,
+    hlsLevels = [],
     onHlsQualitySelect,
     initialDuration = 0,
     animeTitle,
@@ -143,6 +146,7 @@ export default function CustomVideoControls({
     const [isMuted, setIsMuted] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [showControls, setShowControls] = useState(true);
+    const [sheetOpen, setSheetOpen] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
     const [settingsView, setSettingsView] = useState<'main' | 'speed' | 'quality'>('main');
     const [playbackSpeed, setPlaybackSpeed] = useState(1);
@@ -359,8 +363,6 @@ export default function CustomVideoControls({
         currentStream?.url?.includes('/api/scraper/local-file')
     );
     const currentQuality = currentStream ? getMappedQuality(currentStream.quality) : 'Auto';
-    const hasDub = availableAudios.includes('dub');
-    const canToggleAudio = selectedAudio === 'dub' || hasDub;
     const adjacentHandler = hasNextEpisode ? onNextEpisode : onPrevEpisode;
     const AdjacentIcon = hasNextEpisode ? SkipForward : SkipBack;
 
@@ -837,9 +839,77 @@ export default function CustomVideoControls({
         }
     }, [centerAction]);
 
+    const mobileIcon = 'bg-transparent text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]';
+    const toolbarIcon = isMobile ? mobileIcon : 'rounded-full bg-black/50 text-white drop-shadow hover:bg-black/70';
+    const seekIcon = isMobile ? mobileIcon : 'rounded-full bg-black/45 text-white drop-shadow hover:bg-black/65';
+    const playIcon = isMobile ? mobileIcon : 'rounded-full bg-black/60 text-white drop-shadow-xl hover:bg-black/75';
+    const useSheet = isMobile && !isFullscreen;
+    const closeSheet = useCallback(() => setSheetOpen(false), []);
+    useEffect(() => {
+        if (!useSheet) closeSheet();
+    }, [useSheet, closeSheet]);
+
+    const renderSheet = () => {
+        if (!sheetOpen || !useSheet) return null;
+        const video = videoRef.current;
+        const quality = isAutoQuality ? selectedHlsQuality : currentQuality;
+        const qualities = [...new Set(['Auto', ...hlsLevels.map(h => h + 'p'),
+            ...streams.map(s => getMappedQuality(s.quality)).filter(q => /^\d+p$/.test(q))])];
+        const subtitle = subtitlesEnabled && hasSubtitles
+            ? AUTO_TRANSLATE_LANGUAGES.find(l => l.code === selectedTranslateLang)?.label
+                || getSubtitleLabel(subtitleTracks[selectedSubtitleIndex]?.lang || 'English')
+            : 'Off';
+        return <MobilePlayerSettings
+            close={closeSheet}
+            actions={[
+                ...(mode === 'mini' ? [{ label: 'Expand', icon: Maximize, run: () => onMiniExpand?.() }] : [
+                    { label: 'Fullscreen', icon: Maximize, run: () => void toggleFullscreen() },
+                    { label: 'Lock', icon: Lock, run: () => { setIsControlsLocked(true); handleMouseMove(); } },
+                ]),
+                ...(video && ('remote' in video || 'webkitShowPlaybackTargetPicker' in video)
+                    ? [{ label: 'Cast', icon: Cast, run: () => void handleCast() }] : []),
+            ]}
+            settings={[
+                { label: 'Quality', value: isOfflineStream ? currentQuality : quality,
+                    options: isOfflineStream ? [] : qualities.map(q => ({
+                        label: q, selected: quality === q, select: () => handleQualitySelect(q),
+                    })) },
+                { label: 'Source', value: isOfflineStream ? 'Offline' : serverOptions.find(s => s.key === selectedServer)?.label || selectedServer,
+                    options: isOfflineStream ? [] : serverOptions.map(s => ({
+                        label: s.label, selected: s.key === selectedServer,
+                        select: () => { if (s.key !== selectedServer) { onServerChange(s.key); onSetAutoQuality(); } },
+                    })) },
+                { label: 'Subtitles', value: subtitle, options: !hasSubtitles ? [] : [
+                    { label: 'Off', selected: !subtitlesEnabled, select: () => selectSubtitleTrack(null) },
+                    ...subtitleTracks.map((track, i) => ({
+                        label: getSubtitleLabel(track.lang), selected: subtitlesEnabled && !selectedTranslateLang && selectedSubtitleIndex === i,
+                        select: () => selectSubtitleTrack(i),
+                    })),
+                ] },
+                { label: 'Audio', value: selectedAudio === 'dub' ? 'Dub' : 'Sub',
+                    options: availableAudios.map(audio => ({
+                        label: audio === 'dub' ? 'Dub' : 'Sub', selected: audio === selectedAudio,
+                        select: () => { if (audio !== selectedAudio) onAudioChange(audio); },
+                    })) },
+                { label: 'Playback speed', icon: Gauge, value: playbackSpeed === 1 ? 'Normal' : playbackSpeed + '×',
+                    options: PLAYBACK_SPEEDS.map(speed => ({
+                        label: speed === 1 ? 'Normal' : speed + '×', selected: playbackSpeed === speed,
+                        select: () => setVideoPlaybackSpeed(speed),
+                    })) },
+            ]}
+            volume={isMuted ? 0 : volume}
+            setVolume={v => { if (video) { video.volume = v; video.muted = v === 0; } }}
+            toggles={[
+                ...(onAutoNextChange && hasNextEpisode ? [{ label: 'Auto next', enabled: autoNextEnabled, toggle: () => onAutoNextChange(!autoNextEnabled) }] : []),
+                ...(onAutoSkipChange ? [{ label: 'Auto skip', enabled: autoSkipEnabled, toggle: () => onAutoSkipChange(!autoSkipEnabled) }] : []),
+            ]}
+        />;
+    };
+
     if (mode === 'mini') {
         return (
             <>
+                {renderSheet()}
                 <style>{`
                     @keyframes animetsu-center-pop {
                         0% { opacity: 0; transform: translate(-50%, -50%) scale(0.62); }
@@ -890,6 +960,11 @@ export default function CustomVideoControls({
                         >
                             <Maximize className="h-4 w-4" />
                         </button>
+                        {useSheet && <button type="button" aria-label="Settings"
+                            onClick={e => { e.stopPropagation(); setSheetOpen(true); }}
+                            className="grid h-8 w-8 place-items-center rounded-full bg-black/45 text-white">
+                            <Settings size={16} />
+                        </button>}
                         <button
                             onClick={(event) => {
                                 event.stopPropagation();
@@ -962,6 +1037,7 @@ export default function CustomVideoControls({
 
     return (
         <>
+            {renderSheet()}
             <style>{`
                 @keyframes animetsu-center-pop {
                     0% { opacity: 0; transform: translate(-50%, -50%) scale(0.62); }
@@ -977,7 +1053,7 @@ export default function CustomVideoControls({
             {centerAction && !isMobile && !controlsVisible && (
                 <div
                     key={centerAction.id}
-                    className="watch-center-pop absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-[60] flex h-16 w-16 items-center justify-center rounded-full bg-black/60 shadow-2xl animate-animetsu-center-pop sm:h-[72px] sm:w-[72px]"
+                    className={`watch-center-pop absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-[60] flex h-16 w-16 items-center justify-center ${isMobile ? mobileIcon : 'rounded-full bg-black/60 shadow-2xl'} animate-animetsu-center-pop sm:h-[72px] sm:w-[72px]`}
                 >
                     {centerAction.type === 'play' ? (
                         <Play className="w-8 h-8 text-white fill-current ml-1 sm:h-9 sm:w-9" />
@@ -1081,7 +1157,7 @@ export default function CustomVideoControls({
                                         onClose();
                                     }
                                 }}
-                                className="grid h-10 w-10 place-items-center rounded-full bg-black/50 text-white drop-shadow hover:bg-black/70 active:scale-90 transition-all cursor-pointer"
+                                className={`grid h-10 w-10 place-items-center ${toolbarIcon} active:scale-90 transition-all cursor-pointer`}
                                 aria-label="Back"
                             >
                                 <ChevronLeft className="h-6 w-6" />
@@ -1110,7 +1186,7 @@ export default function CustomVideoControls({
                             <button
                                 type="button"
                                 onClick={(e) => { e.stopPropagation(); void handleCast(); }}
-                                className="grid h-10 w-10 place-items-center rounded-full bg-black/50 text-white drop-shadow hover:bg-black/70 active:scale-90 transition-all cursor-pointer"
+                                className={`grid h-10 w-10 place-items-center ${toolbarIcon} active:scale-90 transition-all cursor-pointer`}
                                 aria-label="Cast"
                                 title="Cast"
                             >
@@ -1124,7 +1200,7 @@ export default function CustomVideoControls({
                                 setIsControlsLocked((locked) => !locked);
                                 handleMouseMove();
                             }}
-                            className="grid h-10 w-10 place-items-center rounded-full bg-black/50 text-white drop-shadow hover:bg-black/70 active:scale-90 transition-all cursor-pointer"
+                            className={`grid h-10 w-10 place-items-center ${toolbarIcon} active:scale-90 transition-all cursor-pointer`}
                             aria-label={isControlsLocked ? 'Unlock player controls' : 'Lock player controls'}
                         >
                             {isControlsLocked ? <Lock className="h-5 w-5" /> : <Unlock className="h-5 w-5" />}
@@ -1138,7 +1214,7 @@ export default function CustomVideoControls({
                         <button
                             type="button"
                             onClick={(e) => { e.stopPropagation(); seekBy(-SEEK_SECONDS); }}
-                            className="pointer-events-auto grid h-12 w-12 sm:h-14 sm:w-14 place-items-center rounded-full bg-black/45 text-white drop-shadow hover:bg-black/65 active:scale-90 transition-all cursor-pointer"
+                            className={`pointer-events-auto grid h-12 w-12 sm:h-14 sm:w-14 place-items-center ${seekIcon} active:scale-90 transition-all cursor-pointer`}
                             aria-label={`Back ${SEEK_SECONDS} seconds`}
                         >
                             <SeekIcon direction="back" />
@@ -1146,7 +1222,7 @@ export default function CustomVideoControls({
                         <button
                             type="button"
                             onClick={togglePlay}
-                            className="pointer-events-auto grid h-16 w-16 sm:h-[72px] sm:w-[72px] place-items-center rounded-full bg-black/60 text-white drop-shadow-xl hover:bg-black/75 active:scale-95 transition-all cursor-pointer"
+                            className={`pointer-events-auto grid h-16 w-16 sm:h-[72px] sm:w-[72px] place-items-center ${playIcon} active:scale-95 transition-all cursor-pointer`}
                             aria-label={isPlaying ? 'Pause' : 'Play'}
                         >
                             {isPlaying ? <Pause className="h-8 w-8 sm:h-9 sm:w-9 fill-current" /> : <Play className="ml-1 h-8 w-8 sm:h-9 sm:w-9 fill-current" />}
@@ -1154,7 +1230,7 @@ export default function CustomVideoControls({
                         <button
                             type="button"
                             onClick={(e) => { e.stopPropagation(); seekBy(SEEK_SECONDS); }}
-                            className="pointer-events-auto grid h-12 w-12 sm:h-14 sm:w-14 place-items-center rounded-full bg-black/45 text-white drop-shadow hover:bg-black/65 active:scale-90 transition-all cursor-pointer"
+                            className={`pointer-events-auto grid h-12 w-12 sm:h-14 sm:w-14 place-items-center ${seekIcon} active:scale-90 transition-all cursor-pointer`}
                             aria-label={`Forward ${SEEK_SECONDS} seconds`}
                         >
                             <SeekIcon direction="forward" />
@@ -1243,9 +1319,10 @@ export default function CustomVideoControls({
                             {/* Right Side: Wide, Server, Episodes, Subtitles, Settings, Fullscreen */}
                             <div className="relative flex items-center gap-3 sm:gap-4">
                                 {/* Settings Popover */}
-                                {showSettings && (
+                                {showSettings && !useSheet && (
                                     <div
-                                        className="yorumi-player-popover pointer-events-auto absolute bottom-full right-0 z-[200] mb-3 w-48 rounded-xl bg-[#1A1A1A]/95 p-1 shadow-2xl backdrop-blur-xl"
+                                        className="yorumi-player-popover pointer-events-auto absolute bottom-full right-0 z-[200] mb-3 w-48 overflow-y-auto overscroll-contain rounded-xl bg-[#1A1A1A]/95 p-1 shadow-2xl backdrop-blur-xl"
+                                        style={{ maxHeight: 'calc(100dvh - 110px)' }}
                                         data-player-interactive="true"
                                         onClick={(event) => event.stopPropagation()}
                                         onPointerDown={(event) => event.stopPropagation()}
@@ -1264,24 +1341,17 @@ export default function CustomVideoControls({
 
                                         {settingsView === 'main' && (
                                             <div className="flex flex-col gap-0.5">
-                                                <button
-                                                    onClick={() => {
-                                                        if (canToggleAudio) {
-                                                            onAudioChange(selectedAudio === 'dub' ? 'sub' : 'dub');
+                                                <div className="flex items-center justify-between gap-1 px-1 py-1 text-xs font-medium text-white">
+                                                    Audio
+                                                    <AnimeAudioPicker
+                                                        value={selectedAudio}
+                                                        available={availableAudios}
+                                                        onChange={audio => {
+                                                            onAudioChange(audio);
                                                             setShowSettings(false);
-                                                        }
-                                                    }}
-                                                    disabled={!canToggleAudio}
-                                                    className="flex items-center justify-between w-full p-2 hover:bg-white/10 rounded-lg transition-colors disabled:opacity-40 cursor-pointer"
-                                                >
-                                                    <div className="flex items-center gap-2 text-white">
-                                                        <Mic className="w-4 h-4" />
-                                                        <span className="text-xs font-medium">Dub</span>
-                                                    </div>
-                                                    <div className={`w-8 h-4 rounded-full relative shadow-inner transition-colors ${selectedAudio === 'dub' ? 'bg-white' : 'bg-white/20'}`}>
-                                                        <div className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full transition-transform duration-200 ${selectedAudio === 'dub' ? 'bg-black translate-x-4' : 'bg-white translate-x-0'}`} />
-                                                    </div>
-                                                </button>
+                                                        }}
+                                                    />
+                                                </div>
                                                 <button
                                                     onClick={() => onAutoNextChange?.(!autoNextEnabled)}
                                                     disabled={!onAutoNextChange || !hasNextEpisode}
@@ -1538,7 +1608,8 @@ export default function CustomVideoControls({
                                     type="button"
                                     onClick={(e) => {
                                         e.stopPropagation();
-                                        setShowSettings(!showSettings);
+                                        if (useSheet) setSheetOpen(true);
+                                            else setShowSettings(!showSettings);
                                         setShowSubtitleMenu(false);
                                         setShowServerMenu(false);
                                         setSettingsView('main');

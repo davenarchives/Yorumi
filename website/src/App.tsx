@@ -24,10 +24,10 @@ import { motion } from 'framer-motion';
 import type { Variants } from 'framer-motion';
 import { DocumentationGuide, type DocTabId } from './Documentation';
 
-const RELEASE_VERSION = '5.1.0';
+const RELEASE_VERSION = '5.1.1';
 const RELEASE_TAG = `v${RELEASE_VERSION}`;
 const RELEASES_URL = 'https://github.com/davenarchives/Yorumi/releases';
-const DOWNLOAD_TAG = RELEASE_TAG;
+const DOWNLOAD_TAG = 'v5.1.0';
 const RELEASE_URL = `${RELEASES_URL}/tag/${DOWNLOAD_TAG}`;
 // Keep the iOS beta on the previous version pending a signed upgrade test.
 const IOS_DOWNLOAD_URL = `${RELEASES_URL}/download/v5.0.9/Yorumi.ipa`;
@@ -1944,7 +1944,7 @@ function App() {
                   What&apos;s new in {RELEASE_TAG}
                 </h2>
                 <p className="text-sm text-yorumi-muted leading-relaxed">
-                  Android moves to Tauri. Choose a reading source for each manga or light novel, recover missing library entries from downloads, and pick up where you left off with See all in Continue Watching.
+                  Choose Sub or Dub for playback and downloads, resume from Spotlight or details, and try Chitanda for Japanese light novels.
                 </p>
               </div>
               <button

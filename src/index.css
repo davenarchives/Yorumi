@@ -84,10 +84,6 @@ body {
     padding-top: max(env(safe-area-inset-top, 0px), 24px);
   }
 
-  html.has-mode-banner .yorumi-mobile-details-header {
-    top: var(--yorumi-mode-banner-height, 0px);
-    padding-top: 0px;
-  }
 }
 
 /* Scrollbar Styling */
@@ -293,6 +289,41 @@ body.yorumi-player-landscape {
   text-size-adjust: 100%;
 }
 
+body:has(.yorumi-settings-backdrop) {
+  --settings-video-top: max(env(safe-area-inset-top, 0px), 36px);
+  --settings-video-height: min(56.25vw, 40dvh);
+  overflow: hidden;
+}
+
+body:has(.yorumi-settings-backdrop) .persistent-player-surface {
+  position: fixed !important;
+  inset: var(--settings-video-top) 0 auto !important;
+  width: 100% !important;
+  height: var(--settings-video-height) !important;
+  max-height: none !important;
+  max-width: none !important;
+  transform: none !important;
+  border-radius: 0 !important;
+  z-index: 2147483646 !important;
+  box-shadow: 0 0 0 100vmax black;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .yorumi-refresh-arc {
+    animation: yorumi-refresh-sweep 1.3s ease-in-out infinite;
+  }
+}
+
+@keyframes yorumi-refresh-sweep {
+  0%, 100% { stroke-dasharray: 40 57; }
+  50% { stroke-dasharray: 9 57; }
+}
+
+.yorumi-settings-sheet {
+  height: calc(100dvh - var(--settings-video-top, 36px) - var(--settings-video-height, 56.25vw) - 8px);
+  padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+}
+
 body.yorumi-player-landscape .persistent-player-surface {
   position: fixed !important;
   inset: 0 !important;
@@ -459,7 +490,7 @@ body.yorumi-explore-fullscreen .explore-feed {
   }
 
   .explore-episode-sheet {
-    top: calc(var(--yorumi-mode-banner-height, 0px) + var(--explore-video-top) + var(--explore-video-height) + 8px);
+    top: calc(var(--explore-video-top) + var(--explore-video-height) + 8px);
   }
 }
 
@@ -489,5 +520,16 @@ body.yorumi-explore-fullscreen .explore-feed {
 
 .yorumi-mobile-catalog-header,
 .yorumi-mobile-top-actions {
-  top: calc(var(--yorumi-mode-banner-height, max(env(safe-area-inset-top, 0px), 16px)) + 0.5rem);
+  top: calc(max(env(safe-area-inset-top, 0px), 16px) + 0.5rem);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes yorumi-settings-rise {
+    from { transform: translateY(105%); }
+    to { transform: translateY(0); }
+  }
+
+  .yorumi-settings-sheet {
+    animation: yorumi-settings-rise 240ms cubic-bezier(.2,.8,.2,1);
+  }
 }

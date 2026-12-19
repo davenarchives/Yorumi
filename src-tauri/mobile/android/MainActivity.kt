@@ -3,6 +3,7 @@ package com.yorumi.app
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -10,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -37,7 +39,10 @@ class MainActivity : TauriActivity() {
         runOnUiThread { view?.evaluateJavascript("window.dispatchEvent(new CustomEvent('yorumi-network-change',{detail:{online:$online}}))", null) }
     }
     override fun onCreate(state: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
+        )
         super.onCreate(state)
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -92,6 +97,13 @@ class MainActivity : TauriActivity() {
             try {
                 when (request.getString("method")) {
                     "ready" -> { ready = true; route(intent); call.resolve() }
+                    "setNavigationBarColor" -> {
+                        val color = if (call.getBoolean("sheet", false)) Color.rgb(18, 19, 24) else Color.BLACK
+                        @Suppress("DEPRECATION")
+                        window.navigationBarColor = color
+                        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = false
+                        call.resolve()
+                    }
                     "minimize" -> { moveTaskToBack(true); call.resolve() }
                     "enter", "exit", "enterLandscape", "exitLandscape" -> {
                         val mode = request.getString("method")

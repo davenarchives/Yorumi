@@ -5610,7 +5610,7 @@ dependencies = [
 
 [[package]]
 name = "yorumi"
-version = "5.1.0"
+version = "5.1.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

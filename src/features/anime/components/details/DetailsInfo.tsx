@@ -17,6 +17,7 @@ interface DetailsInfoProps {
     isLoading?: boolean;
     inList: boolean;
     inFavorites?: boolean;
+    canResume?: boolean;
     onWatch: () => void;
     onToggleList: () => void;
     onToggleFavorite?: () => void;
@@ -253,6 +254,7 @@ export default function DetailsInfo({
     isLoading = false,
     inList,
     inFavorites = false,
+    canResume,
     onWatch,
     onToggleList,
     onToggleFavorite,
@@ -397,7 +399,7 @@ export default function DetailsInfo({
                     </div>
 
                     {/* Synopsis with inline "more" / "less" */}
-                    <div className="max-w-2xl text-[14px] md:text-[15.5px] font-medium leading-[1.55] text-white/90">
+                    <div className="max-w-2xl [overflow-wrap:anywhere] text-[14px] md:text-[15.5px] font-medium leading-[1.55] text-white/90">
                         <p className="inline">{displayedSynopsis}</p>
                         {isLongSynopsis && (
                             <button
@@ -436,10 +438,10 @@ export default function DetailsInfo({
                             type="button"
                             onClick={onWatch}
                             disabled={isLoading}
-                            className="flex h-11 items-center gap-2.5 rounded-full bg-white px-7 text-[15px] font-extrabold text-black transition-all hover:bg-white/90 active:scale-95 disabled:opacity-60 border-0 outline-none focus:outline-none cursor-pointer"
+                            className="flex h-11 items-center gap-2 sm:gap-2.5 rounded-full bg-white px-4 sm:px-7 text-[15px] font-extrabold text-black transition-all hover:bg-white/90 active:scale-95 disabled:opacity-60 border-0 outline-none focus:outline-none cursor-pointer"
                         >
                             <Play className="h-4 w-4 fill-black text-black" />
-                            <span>Play</span>
+                            <span>{canResume ? 'Resume' : 'Play'}</span>
                         </button>
 
                         <div className="relative">

@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { LNChapterContent } from '../../types/ln';
-import { detectNovelEdition, normalizeNovelTitle } from '../../utils/novelIdentity';
+import { detectNovelEdition, novelBaseTitle } from '../../utils/novelIdentity';
 
 const base = 'https://www.novelcool.com';
 type Row = { id: string; name: string };
@@ -12,14 +12,16 @@ const aliases = new Map([['omniscient readers viewpoint', 'Omniscient Reader']])
 
 export async function findCool(titles: string[]) {
     const expected = detectNovelEdition(titles.join(' '));
-    const names = titles.flatMap(title => [aliases.get(normalizeNovelTitle(title)), title])
+    const names = titles.flatMap(title => [aliases.get(novelBaseTitle(title)), title])
         .filter((name): name is string => Boolean(name));
-    const keys = new Set(names.map(normalizeNovelTitle).filter(Boolean));
-    for (const query of [...new Set(names)].slice(0, 2)) {
+    const keys = new Set(names.map(novelBaseTitle).filter(Boolean));
+    // Short queries find punctuation variants. Still require the full title and edition to match.
+    const shorter = names.map(name => name.split(/:\s+|\s+[-–—]\s+/)[0].trim());
+    for (const query of [...new Set([...names.slice(0, 2), ...shorter])].slice(0, 3)) {
         const rows = await request<Row[]>('search', query);
         const match = rows.find(row => {
-            const edition = detectNovelEdition(row.id);
-            return keys.has(normalizeNovelTitle(row.name)) &&
+            const edition = detectNovelEdition(row.id + ' ' + row.name);
+            return keys.has(novelBaseTitle(row.name)) &&
                 (edition === 'unknown' || edition === (expected === 'unknown' ? 'light-novel' : expected));
         });
         if (match) return 'cool:' + match.id;

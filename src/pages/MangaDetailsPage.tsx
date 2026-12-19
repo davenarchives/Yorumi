@@ -491,28 +491,23 @@ export default function MangaDetailsPage() {
         return () => window.removeEventListener('scroll', onScroll);
     }, []);
 
-    // Auto-open reader if navigated from "Continue Reading"
+    const resumeChapter = currentProgress && (
+        effectiveChapters.find(ch => ch.id === currentProgress.chapterId)
+        ?? effectiveChapters.find(ch => ch.title.match(/Chapter\s+(\d+[.]?\d*)/i)?.[1] === currentProgress.chapterNumber)
+    );
+    const startChapter = resumeChapter || effectiveChapters[effectiveChapters.length - 1];
+
     useEffect(() => {
-        if (mangaChapters.length > 0) {
-            if (location.state?.chapterId) {
-                const targetChapter = mangaChapters.find(c => c.id === location.state.chapterId);
-                if (targetChapter) {
-                    setTimeout(() => {
-                        loadMangaChapter(targetChapter);
-                    }, 100);
-                }
-            } else if (location.state?.autoRead) {
-                // Auto-read: Start from the first chapter (oldest)
-                const firstChapter = mangaChapters[mangaChapters.length - 1];
-                if (firstChapter) {
-                    setTimeout(() => {
-                        // We use handleChapterClick to ensure URL update + load
-                        handleChapterClick(firstChapter);
-                    }, 100);
-                }
-            }
+        if (location.state?.chapterId) {
+            const target = mangaChapters.find(ch => ch.id === location.state.chapterId);
+            if (!target) return;
+            const timer = setTimeout(() => loadMangaChapter(target), 100);
+            return () => clearTimeout(timer);
         }
-    }, [location.state, mangaChapters, loadMangaChapter, handleChapterClick]);
+        if (location.state?.autoRead && startChapter && (!currentProgress || resumeChapter)) {
+            handleChapterClick(startChapter);
+        }
+    }, [location.state, mangaChapters, loadMangaChapter, handleChapterClick, startChapter, currentProgress, resumeChapter]);
 
     // Fetch details on ID change
     useEffect(() => {
@@ -640,11 +635,8 @@ export default function MangaDetailsPage() {
                     inFavorites={isFavoriteManga(mangaId)}
                     loading={mangaChaptersLoading && !hasReadableChapters}
                     canRead={effectiveChapters.length > 0}
-                    readLabel="Read"
+                    readLabel={resumeChapter ? 'Resume' : 'Read'}
                     onRead={() => {
-                        const startChapter = currentProgress
-                            ? effectiveChapters.find((chapter) => chapter.id === currentProgress.chapterId || chapter.title.match(/Chapter\s+(\d+[.]?\d*)/i)?.[1] === currentProgress.chapterNumber) || effectiveChapters[effectiveChapters.length - 1]
-                            : effectiveChapters[effectiveChapters.length - 1];
                         if (startChapter) handleChapterClick(startChapter);
                     }}
                     onToggleList={handleToggleReadList}
@@ -806,20 +798,13 @@ export default function MangaDetailsPage() {
                     <button
                         type="button"
                         onClick={() => {
-                            const startChapter = currentProgress
-                                ? effectiveChapters.find((c) => {
-                                    if (c.id === currentProgress.chapterId) return true;
-                                    const match = c.title.match(/Chapter\s+(\d+[.]?\d*)/i);
-                                    return match && match[1] === currentProgress.chapterNumber;
-                                }) || effectiveChapters[effectiveChapters.length - 1]
-                                : effectiveChapters[effectiveChapters.length - 1];
                             if (startChapter) handleChapterClick(startChapter);
                         }}
                         className={`flex items-center justify-center py-3.5 rounded-2xl bg-[#5b4b72]/95 hover:bg-[#6d5a88] text-white font-bold text-sm shadow-2xl shadow-black/80 border border-white/10 backdrop-blur-md active:scale-95 transition-all duration-500 ease-out cursor-pointer ${compactFab ? 'w-14 px-0 gap-0' : 'px-5 gap-2'}`}
                     >
                         <Play className="w-4 h-4 fill-white text-white" />
                         <span className={`overflow-hidden whitespace-nowrap transition-all ${compactFab ? 'max-w-0 opacity-0' : 'max-w-24 opacity-100'}`}>
-                            {currentProgress ? 'Continue' : 'Start'}
+                            {resumeChapter ? 'Resume' : 'Start'}
                         </span>
                     </button>
                 </div>

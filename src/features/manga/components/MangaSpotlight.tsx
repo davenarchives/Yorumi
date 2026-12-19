@@ -1,3 +1,4 @@
+import { useContinueReading } from '../../../hooks/useContinueReading';
 import { getPrimaryMangaAuthor } from '../../../utils/mangaAuthor';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { mangaService } from '../../../services/mangaService';
@@ -19,6 +20,7 @@ interface MangaSpotlightProps {
 }
 
 export default function MangaSpotlight({ onMangaClick, onBackdropChange }: MangaSpotlightProps) {
+    const { continueReadingList } = useContinueReading();
     const { language } = useTitleLanguage();
     const cached = mangaService.peekEnrichedSpotlight();
     const [mangas, setMangas] = useState<Manga[]>(cached?.data || []);
@@ -103,6 +105,9 @@ export default function MangaSpotlight({ onMangaClick, onBackdropChange }: Manga
         const meta = ratingsById[idKey] ?? peekEnhancedMangaMeta(manga.title || manga.title_english);
         return {
             key: idKey || String(index),
+            canResume: continueReadingList.some(entry =>
+                String(entry.mangaId).trim().replace(/^mk:/i, '') === String(getMangaDetailsRouteId(manga)).trim().replace(/^mk:/i, '')
+                || (!!manga.title && entry.mangaTitle?.trim().toLowerCase() === manga.title.trim().toLowerCase())),
             title: getDisplayTitle(manga as unknown as Record<string, unknown>, language),
             cover: meta?.coverUrl || manga.images?.jpg?.large_image_url || manga.images?.jpg?.image_url || '',
             banner: meta?.bannerUrl || manga.bannerImage || undefined,
@@ -114,7 +119,7 @@ export default function MangaSpotlight({ onMangaClick, onBackdropChange }: Manga
                 ...(manga.chapters ? [{ label: `${manga.chapters} chapters`, desktopOnly: true }] : []),
             ],
         };
-    }), [display, language, ratingsById]);
+    }), [display, continueReadingList, language, ratingsById]);
 
     if (loading && mangas.length === 0) return <SpotlightSkeleton variant="manga" />;
 

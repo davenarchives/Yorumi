@@ -7,6 +7,7 @@ import { getDisplayImageUrl } from '../../../utils/image';
 
 export interface ReadingSpotlightItem {
     key: string;
+    canResume?: boolean;
     title: string;
     cover: string;
     banner?: string;
@@ -217,7 +218,7 @@ export default function ReadingSpotlight({ theme, items, onSelect, onRead, onDet
                                 }`}
                             >
                                 <BookOpen className="w-5 h-5 md:w-[22px] md:h-[22px]" />
-                                <span>Read</span>
+                                <span>{active.canResume ? 'Resume' : 'Read'}</span>
                             </button>
 
                             <button

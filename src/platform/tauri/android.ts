@@ -8,6 +8,16 @@ let nextId = 0;
 
 export const tauriAndroid = () => isTauri() && getRuntimePlatform() === 'android';
 
+export function setNavigationBarColor(hex: '#121318' | '#000000') {
+    if (tauriAndroid()) {
+        void androidCall('setNavigationBarColor', { sheet: hex === '#121318' })
+            .catch(error => console.warn('Navigation bar color unavailable', error));
+        return;
+    }
+    const legacy = (window as Window & { YorumiNative?: { setNavigationBarColor?: (color: string) => void } }).YorumiNative;
+    legacy?.setNavigationBarColor?.(hex);
+}
+
 export function androidCall<T = void>(method: string, args: unknown = {}): Promise<T> {
     const port = (window as Window & { YorumiAndroid?: Port }).YorumiAndroid;
     if (!port || !tauriAndroid()) return Promise.reject(new Error('Yorumi needs an updated Android System WebView'));

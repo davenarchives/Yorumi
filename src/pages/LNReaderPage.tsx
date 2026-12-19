@@ -160,7 +160,7 @@ export default function LNReaderPage() {
                 const provider = chapterId.split(':')[0];
                 const series = chapterId.slice(provider.length + 1).split('/');
                 const pinned = provider === 'buddy' ? 'buddy:' + series[1]
-                    : ['anf', 'nf', 'cool'].includes(provider) && series.length > 1 ? provider + ':' + series[0] : '';
+                    : ['anf', 'nf', 'cool', 'bt'].includes(provider) && series.length > 1 ? provider + ':' + series[0] : '';
                 let scraperId = pinned || passedLN?.scraper_id || novelId;
                 if (!scraperId.includes(':')) {
                     const resolved = await lnService.resolveScraperId([passedLN?.title || slugTitle || novelId]);

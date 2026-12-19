@@ -177,7 +177,7 @@ function MenuRouteOrSidebar({
     return children;
 }
 
-export function AppRoutes() {
+export function AppRoutes({ pageRevision = 0 }: { pageRevision?: number }) {
     const location = useLocation();
     const navigate = useNavigate();
     const isOnline = useOnlineStatus();
@@ -242,7 +242,7 @@ export function AppRoutes() {
     return (
         <main className="relative z-10">
             <Suspense fallback={<RouteFallback />}>
-                <Routes location={location}>
+                <Routes key={pageRevision} location={location}>
                     <Route path="/" element={<HomePage />} />
                     <Route path="/anime/popular" element={<AnimeFormatPage />} />
                     <Route path="/anime/browse" element={<AnimeBrowsePage />} />

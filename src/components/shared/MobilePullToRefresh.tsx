@@ -1,6 +1,7 @@
+import { hasPendingAnimeDownloads } from '../../hooks/useDownloads';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { RefreshCw } from 'lucide-react';
+import { RotateCw } from 'lucide-react';
 import { cloudSyncService } from '../../services/cloudSyncService';
 
 const TRIGGER_THRESHOLD = 64;
@@ -19,7 +20,7 @@ const hasScrolledAncestor = (target: EventTarget | null): boolean => {
     return false;
 };
 
-export default function MobilePullToRefresh() {
+export default function MobilePullToRefresh({ onRefresh }: { onRefresh: () => Promise<void> }) {
     const location = useLocation();
     const [pullDistance, setPullDistance] = useState(0);
     const [refreshing, setRefreshing] = useState(false);
@@ -32,6 +33,7 @@ export default function MobilePullToRefresh() {
 
     const isDisabledRoute =
         location.pathname === '/explore' ||
+        (location.pathname.startsWith('/anime/details/') && new URLSearchParams(location.search).has('ep')) ||
         location.pathname.startsWith('/manga/read/') ||
         location.pathname.startsWith('/ln/read/');
 
@@ -41,7 +43,8 @@ export default function MobilePullToRefresh() {
         const isMobileViewport = () => window.matchMedia('(max-width: 767px)').matches;
 
         const onTouchStart = (e: TouchEvent) => {
-            if (!isMobileViewport() || refreshingRef.current) return;
+            if (!isMobileViewport() || refreshingRef.current || hasPendingAnimeDownloads()) return;
+            if (e.target instanceof Element && e.target.closest('.yorumi-player-surface')) return;
             if (e.touches.length !== 1) return;
             if (document.querySelector('[role="dialog"]')) return;
             if (window.scrollY > 2 || hasScrolledAncestor(e.target)) return;
@@ -87,22 +90,29 @@ export default function MobilePullToRefresh() {
             setPullDistance(damped);
         };
 
-        const onTouchEnd = () => {
+        const onTouchEnd = (event: TouchEvent) => {
             const currentPull = pullDistanceRef.current;
             startYRef.current = null;
             startXRef.current = null;
             activePullRef.current = false;
 
-            if (currentPull >= TRIGGER_THRESHOLD && !refreshingRef.current) {
+            if (event.type === 'touchend' && currentPull >= TRIGGER_THRESHOLD && !refreshingRef.current && !hasPendingAnimeDownloads()) {
                 refreshingRef.current = true;
                 setRefreshing(true);
                 setPullDistance(TRIGGER_THRESHOLD);
 
-                void Promise.race([
-                    cloudSyncService.pullAndMerge().catch(() => undefined),
-                    new Promise((resolve) => window.setTimeout(resolve, 1800)),
+                // Give fast cache hits time to show the release animation.
+                void Promise.all([
+                    new Promise(resolve => window.setTimeout(resolve, 360)),
+                    Promise.race([
+                        Promise.allSettled([cloudSyncService.pullAndMerge(), onRefresh()]),
+                        new Promise(resolve => window.setTimeout(resolve, 1800)),
+                    ]),
                 ]).finally(() => {
-                    window.location.reload();
+                    refreshingRef.current = false;
+                    pullDistanceRef.current = 0;
+                    setPullDistance(0);
+                    setRefreshing(false);
                 });
                 return;
             }
@@ -122,28 +132,36 @@ export default function MobilePullToRefresh() {
             window.removeEventListener('touchend', onTouchEnd);
             window.removeEventListener('touchcancel', onTouchEnd);
         };
-    }, [isDisabledRoute]);
+    }, [isDisabledRoute, onRefresh]);
 
-    if (isDisabledRoute || (pullDistance <= 0 && !refreshing)) return null;
+    if (isDisabledRoute) return null;
 
     const progress = Math.min(1, pullDistance / TRIGGER_THRESHOLD);
-    const translateY = Math.round(pullDistance * 0.65);
+    const visible = refreshing || pullDistance > 0;
+    const travel = refreshing ? 0 : Math.round(24 * pullDistance / MAX_PULL);
 
     return (
         <div
-            aria-hidden="true"
+            role="status"
+            aria-label={refreshing ? 'Refreshing' : 'Pull to refresh'}
+            aria-hidden={!visible}
             className="pointer-events-none fixed left-1/2 top-[calc(max(env(safe-area-inset-top,0px),16px)+0.25rem)] z-[2147483605] md:hidden"
             style={{
-                transform: `translate(-50%, ${translateY}px)`,
-                opacity: Math.max(0.25, progress),
-                transition: activePullRef.current ? 'none' : 'transform 180ms ease-out, opacity 180ms ease-out',
+                transform: `translate3d(-50%, ${travel}px, 0) scale(${visible ? 1 : 0.7})`,
+                opacity: visible ? Math.min(1, progress * 3) : 0,
+                transition: visible && !refreshing ? 'none' : 'transform 180ms ease-out, opacity 140ms ease-out',
             }}
         >
-            <div className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-[#0d0e12]/90 backdrop-blur-xl shadow-lg shadow-black/70">
-                <RefreshCw
-                    className={`h-4 w-4 text-white ${refreshing ? 'animate-spin' : ''}`}
-                    style={refreshing ? undefined : { transform: `rotate(${Math.round(progress * 270)}deg)` }}
-                />
+            <div className="grid size-10 place-items-center rounded-full bg-white text-black shadow-md shadow-black/20">
+                {refreshing || progress === 1 ? (
+                    <svg className="size-6 animate-spin" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle className="yorumi-refresh-arc" cx="12" cy="12" r="9" fill="none"
+                            stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeDasharray="40 57" />
+                    </svg>
+                ) : (
+                    <RotateCw className="size-6 text-black/40" strokeWidth={2.4}
+                        style={{ transform: `rotate(${Math.round((progress - 1) * 180)}deg)` }} />
+                )}
             </div>
         </div>
     );

@@ -306,7 +306,7 @@ export default function AnimeDashboard({
                     animeList={spotlightAnime}
                     isLoading={spotlightLoading}
                     onAnimeClick={onAnimeClick}
-                    onWatchClick={(anime) => onWatchClick(anime)}
+                    onWatchClick={onWatchClick}
                     onAnimeHover={onAnimeHover}
                     onBackdropChange={isMobileShell() ? undefined : setActiveBackdrop}
                 />

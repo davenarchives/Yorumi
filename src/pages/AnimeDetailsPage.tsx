@@ -1,3 +1,4 @@
+import { findWatchResume, useWatchHistory } from '../hooks/useContinueWatching';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
@@ -530,6 +531,7 @@ function AnimeDetailsPageContent({
 
     const [searchParams, setSearchParams] = useSearchParams();
     const location = useLocation();
+    const { continueWatchingList } = useWatchHistory();
     const animeHook = useAnime();
     const { selectedAnime, episodes, episodesAnimeKey, epLoading, episodesResolved, episodesBackgroundLoading, detailsLoading, error, watchedEpisodes, toggleEpisodeComplete } = animeHook;
     const { downloads } = useDownloads();
@@ -2112,6 +2114,7 @@ function AnimeDetailsPageContent({
     }
 
     const hasEpisodes = visibleEpisodes.length > 0;
+    const resume = findWatchResume(continueWatchingList, displayAnime);
     const isTmdbEpisodesResolving = hasTmdbMetadataSource && (
         activeChip?.source === 'mapping' ? mappedTmdbEpisodesLoading : tmdbEpisodesLoading
     ) && !hasEpisodes;
@@ -2237,9 +2240,10 @@ function AnimeDetailsPageContent({
                     isLoading={isEpisodesResolving}
                     inList={inList}
                     inFavorites={inFavorites}
+                    canResume={!!resume}
                     onWatch={() => {
                         if (isUnreleased || !hasEpisodes) return;
-                        updateSearchParams({ ep: '1' });
+                        updateSearchParams({ ep: String(resume?.episodeNumber || 1), t: String(resume?.positionSeconds || 0) });
                         if (!isNativeMobile()) scrollToPlayer();
                     }}
                     onToggleList={handleToggleList}

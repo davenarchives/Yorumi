@@ -116,7 +116,7 @@ export default function Sidebar() {
 
     // Keep watchlist notifications polling active so Android posts native push notifications for new episodes
     useWatchlistNotifications();
-    const { downloadedOnly, incognitoMode } = useAppPrefs();
+    const { incognitoMode } = useAppPrefs();
 
     useEffect(() => {
         const handler = (event: Event) => {
@@ -456,7 +456,7 @@ export default function Sidebar() {
                                 icon={Menu}
                                 label="Menu"
                                 isActive={isMobileMenuOpen}
-                                showDot={downloadedOnly || incognitoMode}
+                                showDot={incognitoMode}
                                 activeColorClass="text-white"
                                 onClick={() => {
                                     setIsMobileChatOpen(false);
@@ -480,7 +480,7 @@ export default function Sidebar() {
                             aria-label="Show sidebar"
                             className="yorumi-tablet-rail-toggle hidden md:flex fixed left-4 z-[150] h-10 w-10 items-center justify-center text-white/90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)] active:scale-90 transition-transform focus:outline-none"
                             style={{
-                                top: 'calc(var(--yorumi-mode-banner-height, max(env(safe-area-inset-top, 0px), 16px)) + 0.5rem)',
+                                top: 'calc(max(env(safe-area-inset-top, 0px), 16px) + 0.5rem)',
                             }}
                         >
                             <PanelLeftOpen className="h-5 w-5" />
@@ -519,7 +519,7 @@ export default function Sidebar() {
                                 className="relative flex h-9 w-9 items-center justify-center text-white/95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)] active:scale-90 transition-transform focus:outline-none"
                             >
                                 <Menu className="h-5 w-5" />
-                                {(downloadedOnly || incognitoMode) && (
+                                {(incognitoMode) && (
                                     <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-yorumi-accent" />
                                 )}
                             </button>

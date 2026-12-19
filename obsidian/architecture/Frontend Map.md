@@ -43,6 +43,7 @@ source_paths:
 ## Navigation
 
 - Mobile home sections use paint containment. The ranked-section class reserves 12 px inside each edge for rank circles positioned 8 px beyond the poster. Keep the matching negative margins so artwork stays aligned with other sections.
+- Mobile pull-to-refresh runs cloud sync alongside an in-app refresh. Anime home revalidates its bundle while retaining visible data. Catalog routes remount only the active route tree. Playback, readers and Explore use their own gestures. Never reload the WebView for a pull, since it owns active transfers and startup migration.
 - Browse Anime keeps See all and the paging arrows fixed beside a horizontally scrolling row of three sort pills. Studio, anime browse and Top 100 use `CatalogBackButton` to pop in-app history, falling back to the corresponding home tab for direct links.
 - The native router commits tab changes without React transitions. ScrollRestoration keys window offsets by tab path and other history entries by location key. DeferredSection records measured row heights in memory to preserve scroll geometry. Explore owns its internal snap offset.
 - Narrow screens use a floating primary navigation bar ordered Explore, Anime, Manga, LN, Library; search remains available in the top-right button.

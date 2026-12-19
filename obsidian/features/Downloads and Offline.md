@@ -19,6 +19,8 @@ source_paths:
 
 ## Library and recovery
 
+- Downloaded only remains a drawer preference with no top banner. Mobile headers always respect the device safe area. Pull-to-refresh never reloads the WebView and skips the gesture during pending anime transfers. The WebView records native completion in IndexedDB. Anime downloads keep the audio chosen when the single or batch request starts and reject mismatched sources.
+
 - Download discovery, episode availability and playback use `hasUsableDownloadedMedia` in `downloadService.ts`. A legacy file path may have no recorded byte count. Treat a missing size as unknown and reject an explicitly empty file or blob. Test the player from Library as well as decoding the raw file.
 
 - Anime and manga share a cursor-based IndexedDB index per store. Library rows omit video blobs, subtitle payloads, HLS ranges and chapter pages. Playback, reading and export retrieve individual records. Cover lookups are deduplicated and batched.

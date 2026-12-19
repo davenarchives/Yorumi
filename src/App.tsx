@@ -1,6 +1,6 @@
 import { androidCall, tauriAndroid } from './platform/tauri/android';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { LazyMotion, MotionConfig, domAnimation } from 'framer-motion';
@@ -19,7 +19,6 @@ import AppUpdateModal from './components/shared/AppUpdateModal';
 import discordRPCService from './services/discordRPCService';
 import { isMobileShell, isNativeMobile, isTauri } from './platform/runtime';
 import DesktopTitleBar from './components/layout/DesktopTitleBar';
-import ModeStatusBanner from './components/layout/ModeStatusBanner';
 import { candidatePoolService } from './features/explore/recommendation/candidatePoolService';
 import { lnService } from './services/lnService';
 import { mangaService } from './services/mangaService';
@@ -42,6 +41,16 @@ function App() {
     }, []);
 
     const isOnline = useOnlineStatus();
+    const [pageRevision, setPageRevision] = useState(0);
+    const refreshPage = useCallback(async () => {
+        if (!isOnline) return;
+        if (location.pathname === '/') {
+            await fetchHomeDataRef.current(true);
+        } else if (/^\/(anime|manga|ln|genre)(\/|$)/.test(location.pathname)) {
+            // Re-run catalog loaders only. Keep the router, shell and download providers alive.
+            setPageRevision(value => value + 1);
+        }
+    }, [isOnline, location.pathname]);
 
     // Stagger background prewarming once on startup & reconnect so tab data is ready without saturating WebView.
     useEffect(() => {
@@ -225,8 +234,6 @@ function App() {
                 <div className={`min-h-screen flex flex-col bg-yorumi-bg text-white font-sans ${activeTab === 'ln' ? 'selection:bg-yorumi-ln selection:text-black' : activeTab === 'manga' ? 'selection:bg-yorumi-manga selection:text-white' : 'selection:bg-yorumi-accent selection:text-white'} overflow-x-clip ${!isMobileShell() ? 'pt-8' : ''}`}>
                     {/* Custom Discord-style desktop title bar */}
                     {!isMobileShell() && <DesktopTitleBar />}
-                    {/* Mobile in-flow top status banner (Downloaded only / Incognito mode) */}
-                    <ModeStatusBanner />
                     
                     <div className="fixed inset-0 pointer-events-none z-0 hidden md:block">
                         <div className={`absolute top-[-10%] left-[-10%] w-[40%] h-[40%] ${activeTab === 'ln' ? 'bg-yorumi-ln/5' : activeTab === 'manga' ? 'bg-yorumi-manga/5' : 'bg-yorumi-accent/5'} rounded-full blur-[120px]`} />
@@ -234,12 +241,12 @@ function App() {
                     </div>
 
                     <Sidebar />
-                    <MobilePullToRefresh />
+                    <MobilePullToRefresh onRefresh={refreshPage} />
 
                     <div className={`yorumi-app-content relative flex ${isExploreRoute && !isMobileShell() ? 'min-h-[calc(100vh-2rem)]' : 'min-h-screen'} w-full flex-1 flex-col transition-[margin,width] duration-200 ease-out ${!isMobileShell() ? 'md:ml-[70px] md:w-[calc(100%-70px)]' : (!isReaderRoute && !tabletSidebarHidden) ? 'md:ml-[84px] md:w-[calc(100%-84px)]' : ''} md:pb-0 ${isImmersiveRoute ? 'pb-0' : 'pb-[calc(4rem+env(safe-area-inset-bottom))]'}`}>
                         <PersistentPlayerProvider>
                             <ScrollRestoration />
-                            <AppRoutes />
+                            <AppRoutes pageRevision={pageRevision} />
                         </PersistentPlayerProvider>
 
                         {!hideScrollToTop && (

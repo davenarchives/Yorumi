@@ -1,3 +1,4 @@
+import { setNavigationBarColor } from '../platform/tauri/android';
 import CatalogBackButton from '../components/ui/CatalogBackButton';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -294,17 +295,13 @@ export default function AnimeBrowsePage() {
 
     // Match Android system navigation bar color and hide mobile navbar while Filters drawer is open
     useEffect(() => {
-        const nativeBridge = (window as unknown as {
-            YorumiNative?: { setNavigationBarColor?: (hex: string) => void };
-        }).YorumiNative;
-
         if (!isMobileFiltersOpen) {
             setFilterDragY(0);
             setIsFilterDragging(false);
             document.documentElement.classList.remove('explore-episodes-open');
             document.body.classList.remove('explore-episodes-open');
             window.dispatchEvent(new CustomEvent('yorumi-explore-episodes-toggle', { detail: { open: false } }));
-            nativeBridge?.setNavigationBarColor?.('#000000');
+            setNavigationBarColor('#000000');
             return;
         }
 
@@ -313,7 +310,7 @@ export default function AnimeBrowsePage() {
         document.documentElement.classList.add('explore-episodes-open');
         document.body.classList.add('explore-episodes-open');
         window.dispatchEvent(new CustomEvent('yorumi-explore-episodes-toggle', { detail: { open: true } }));
-        nativeBridge?.setNavigationBarColor?.('#121318');
+        setNavigationBarColor('#121318');
 
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') setIsMobileFiltersOpen(false);
@@ -325,7 +322,7 @@ export default function AnimeBrowsePage() {
             document.documentElement.classList.remove('explore-episodes-open');
             document.body.classList.remove('explore-episodes-open');
             window.dispatchEvent(new CustomEvent('yorumi-explore-episodes-toggle', { detail: { open: false } }));
-            nativeBridge?.setNavigationBarColor?.('#000000');
+            setNavigationBarColor('#000000');
         };
     }, [isMobileFiltersOpen]);
 

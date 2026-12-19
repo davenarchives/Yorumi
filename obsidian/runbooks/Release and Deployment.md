@@ -35,7 +35,7 @@ For the Android upgrade check, use the separate instrumentation project in `test
 
 ## iOS
 
-- `.github/workflows/ios-release.yml` builds an unsigned device IPA and a separate simulator artifact. Only tag builds attach `Yorumi.ipa` to Releases. The v5.1.0 tag is on hold for iOS pending a signed in-place test on an iPhone. Leave the feed unchanged until release approval.
+- `.github/workflows/ios-release.yml` builds an unsigned device IPA and a separate simulator artifact. Only a tag matching IOS_RELEASE_APPROVED_TAG can attach the IPA to Releases. Keep v5.1.1 on hold for iOS pending a signed in-place test on an iPhone. Leave the feed unchanged until release approval.
 - After the tag build publishes, add its exact IPA byte size and version-specific download URL to `website/public/source.json`. Preserve old version links so a previous feed entry cannot fetch a newer binary.
 
 ## Hosted Services

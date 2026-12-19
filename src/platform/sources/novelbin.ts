@@ -1,5 +1,5 @@
 import type { LNChapter, LNChapterContent } from '../../types/ln';
-import { foldNovelAccents, isConfirmedNovelMatch, normalizeNovelTitle } from '../../utils/novelIdentity';
+import { foldNovelAccents, isConfirmedNovelMatch, novelBaseTitle } from '../../utils/novelIdentity';
 import { getJson, getText } from '../nativeHttp';
 import { registerLocalSource } from './registry';
 import type { LocalSourceAdapter, SourceSearchResult } from './types';
@@ -478,7 +478,7 @@ export const novelBinSource: LocalSourceAdapter<NovelBinDetails, LNChapterConten
                     if (!html) continue;
                     const results = (anf ? parseAnfSearch(html) : parseNfSearch(html))
                         .filter(item => isConfirmedNovelMatch(titles, item.title, expectedEdition));
-                    const exact = results.find(item => titles.some(title => normalizeNovelTitle(title) === normalizeNovelTitle(item.title)));
+                    const exact = results.find(item => titles.some(title => novelBaseTitle(title) === novelBaseTitle(item.title)));
                     if (exact) return exact.id;
                     if (results.length) return results.sort((a, b) => scoreTitle(queries[i], b.title) - scoreTitle(queries[i], a.title))[0].id;
                 }

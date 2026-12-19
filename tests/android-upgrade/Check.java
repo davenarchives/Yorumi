@@ -70,7 +70,7 @@ public final class Check extends Instrumentation {
                 throw new Exception("Requires a disposable emulator");
             boolean seed = mode.equals("seed");
             String version = getTargetContext().getPackageManager().getPackageInfo("com.yorumi.app", 0).versionName;
-            if (!(seed || mode.equals("baseline") ? "5.0.9" : "5.1.0").equals(version)) throw new Exception("Unexpected version");
+            if (!(seed || mode.equals("baseline") ? "5.0.9" : "5.1.1").equals(version)) throw new Exception("Unexpected version");
             File root = new File(getTargetContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Yorumi");
             for (String name : new String[]{"Anime/upgrade/1.mp4","Manga/upgrade/c1/001.png","LightNovels/upgrade/1.html"}) {
                 File file = new File(root, name);

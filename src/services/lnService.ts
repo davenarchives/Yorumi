@@ -1,4 +1,5 @@
 import { coolContent, coolDetails, findCool } from '../platform/sources/novelcool';
+import { bakaContent, bakaDetails, findBaka } from '../platform/sources/bakatsuki';
 import { buddyContent, buddyDetails, findBuddy } from '../platform/sources/reading';
 import { resolveReading, type Source } from './readingSources';
 import { matchesSearchTitle } from '../utils/searchIntelligence';
@@ -451,12 +452,14 @@ export const lnService = {
     async resolveReadingList(id: string, titles: string[], known: string, choice: Source, refresh: boolean) {
         const names = [...new Set(titles.map(title => title.trim()).filter(Boolean))];
         const edition = detectNovelEdition(names.join(' '));
-        const hint = known.startsWith('cool:') ? 'cool' : known.startsWith('buddy:') ? 'buddy' : 'anf';
+        const hint = known.startsWith('bt:') ? 'bt' : known.startsWith('cool:') ? 'cool'
+            : known.startsWith('buddy:') ? 'buddy' : !known && /^\d+$/.test(id) ? 'bt' : 'anf';
         return resolveReading('ln', id + ':' + names.join('|'), choice, async source => {
             let scraperId = known.startsWith(source + ':') ? known : '';
             if (!scraperId && source === 'anf' && known.startsWith('nb:')) scraperId = 'anf:' + known.slice(3);
             if (!scraperId && names.length) {
-                if (source === 'buddy') scraperId = await findBuddy(names) || '';
+                if (source === 'bt') scraperId = await findBaka(names) || '';
+                if (source === 'buddy') scraperId = await findBuddy(names, id) || '';
                 if (source === 'cool') scraperId = await findCool(names) || '';
                 if (source === 'anf') {
                     scraperId = await novelBinSource.probeByTitles(names, edition === 'unknown' ? 'light-novel' : edition,
@@ -554,7 +557,8 @@ export const lnService = {
             async () => {
                 if (USES_LOCAL_SOURCES) {
                     try {
-                        const details = scraperId.startsWith('cool:') ? await coolDetails(scraperId, refresh) : scraperId.startsWith('buddy:')
+                        const details = scraperId.startsWith('bt:') ? await bakaDetails(scraperId, refresh)
+                            : scraperId.startsWith('cool:') ? await coolDetails(scraperId, refresh) : scraperId.startsWith('buddy:')
                             ? await buddyDetails(scraperId)
                             : await novelBinSource.getDetailsFast(scraperId, chaptersOnly, refresh);
                         const payload = {
@@ -614,10 +618,11 @@ export const lnService = {
         return fetchWithOfflineFallback(`ln_v4_content_${chapterId}`, async () => {
             if (USES_LOCAL_SOURCES) {
                 try {
-                    const chapter = chapterId.startsWith('cool:') ? await coolContent(chapterId) : chapterId.startsWith('buddy:') ? await buddyContent(chapterId) : await novelBinSource.getContent(chapterId);
+                    const chapter = chapterId.startsWith('bt:') ? await bakaContent(chapterId)
+                        : chapterId.startsWith('cool:') ? await coolContent(chapterId) : chapterId.startsWith('buddy:') ? await buddyContent(chapterId) : await novelBinSource.getContent(chapterId);
                     return chapter.content?.trim() ? {
                         ...chapter,
-                        provider: chapterId.startsWith('cool:') ? 'NovelCool' : chapterId.startsWith('buddy:') ? 'NovelBuddy' : chapterId.startsWith('nf:') ? 'NovelFire' : 'NovGo',
+                        provider: chapterId.startsWith('bt:') ? 'Baka-Tsuki' : chapterId.startsWith('cool:') ? 'NovelCool' : chapterId.startsWith('buddy:') ? 'NovelBuddy' : chapterId.startsWith('nf:') ? 'NovelFire' : 'NovGo',
                         providerId: chapter.id,
                         editionId: chapter.novelId,
                         availability: 'readable',

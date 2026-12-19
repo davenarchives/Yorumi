@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveReading, type Source } from '../src/services/readingSources';
+import { providers, resolveReading, type Source } from '../src/services/readingSources';
 import { buddyDetails, comizyDetails, dexDetails, findBuddy, nativeMangaPages } from '../src/platform/sources/reading';
+
+test('Japanese novel projects fall back when withdrawn and never affect manga sources', async () => {
+    assert.deepEqual(providers.manga, ['mangakatana', 'comizy', 'dex']);
+    assert.ok(providers.ln.includes('bt'));
+    const load = async (source: Source) => ({ chapters: source === 'buddy' ? ['available'] : [] });
+    assert.deepEqual(await resolveReading('ln', 'withdrawn-project', 'auto', load, 'bt'), { chapters: ['available'] });
+    assert.equal(await resolveReading('ln', 'manual-project', 'bt', load), null);
+});
 
 test('empty manga lists lose, identical calls share work and timeouts allow fallback', async () => {
     const calls: Source[] = [];

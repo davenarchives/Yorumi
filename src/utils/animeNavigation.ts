@@ -28,7 +28,7 @@ const isGenericScraperSessionId = (value: unknown): boolean =>
 
 const isProviderScraperSessionId = (value: unknown): boolean =>
     /^[a-z0-9_-]+:[a-z0-9-_]+/i.test(String(value || '').trim()) ||
-    /^(consumet|hi|hianime|allmanga|anikoto|animegg|reanime|animepahe):[a-z0-9-_]+/i.test(String(value || '').trim());
+    /^(consumet|hi|hianime|allmanga|anikoto|animegg|miruro|reanime|animepahe):[a-z0-9-_]+/i.test(String(value || '').trim());
 
 const isHiAnimeSessionId = (value: unknown): boolean =>
     /^hi[-:][a-z0-9-_]+/i.test(String(value || '').trim());

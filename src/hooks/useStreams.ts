@@ -1,3 +1,4 @@
+import { getAnimeAudio, normalizeAudio, setAnimeAudio } from '../utils/animeAudio';
 import { getCurrentOnlineStatus, useOnlineStatus } from './useOnlineStatus';
 import { useState, useRef, useCallback, useMemo, useEffect } from 'react';
 
@@ -22,7 +23,7 @@ const getSourceLabel = (stream: StreamLink) => {
     if (key === 'frieren' || key === 'hianime') return 'Frieren';
     if (key === 'stark' || key === 'start' || key === 'anikoto') return 'Stark';
     if (key === 'fern' || key === 'animegg') return 'Fern';
-    if (key === 'himmel' || key === 'reanime') return 'Himmel';
+    if (key === 'himmel' || key === 'miruro' || key === 'reanime') return 'Himmel';
     if (key === 'native') return 'Native HLS';
     if (key === 'kwik') return 'Kwik';
     if (key === 'hls') return 'HLS';
@@ -69,7 +70,7 @@ export const normalizeServerKey = (key: string): StreamServerKey => {
     if (k === 'frieren' || k === 'hianime' || k === 'kickassanime' || k === 'kaa' || k === 'kissanime' || k === 'auto') return 'frieren';
     if (k === 'stark' || k === 'start' || k === 'anikoto') return 'stark';
     if (k === 'fern' || k === 'animegg') return 'fern';
-    if (k === 'himmel' || k === 'reanime') return 'himmel';
+    if (k === 'himmel' || k === 'miruro' || k === 'reanime') return 'himmel';
     return 'frieren';
 };
 
@@ -81,7 +82,7 @@ export function useStreams(scraperSession: string | null, animeTitle?: string, a
     const [allStreams, setAllStreams] = useState<StreamLink[]>([]);
     const [selectedStreamIndex, setSelectedStreamIndex] = useState<number>(0);
     const [isAutoQuality, setIsAutoQuality] = useState(true);
-    const [selectedAudio, setSelectedAudio] = useState<'sub' | 'dub'>('sub');
+    const [selectedAudio, setSelectedAudio] = useState<'sub' | 'dub'>(getAnimeAudio);
     const [selectedServer, setSelectedServer] = useState<StreamServerKey>(getPreferredStreamServer);
     const [showQualityMenu, setShowQualityMenu] = useState(false);
     const [streamLoading, setStreamLoading] = useState(false);
@@ -89,7 +90,7 @@ export function useStreams(scraperSession: string | null, animeTitle?: string, a
     const streamCache = useRef(new Map<string, Promise<StreamLink[]>>());
     const activeLoadRequestRef = useRef(0);
     const previousServerRef = useRef<StreamServerKey>(getPreferredStreamServer());
-    const preferredAudioRef = useRef<'sub' | 'dub'>('sub');
+    const preferredAudioRef = useRef<'sub' | 'dub'>(getAnimeAudio());
 
     const normalizeDirectScraperSession = (value: unknown) => {
         const normalized = String(value || '')
@@ -123,12 +124,6 @@ export function useStreams(scraperSession: string | null, animeTitle?: string, a
         return `${server}:${epKey}${metadataKey ? `:${metadataKey}` : ''}`;
     }, [animeMetadata?.anilistId, scraperSession, animeTitle, metadataTitlesKey, metadataYear, metadataFormat]);
 
-    const normalizeAudio = (value: string) => {
-        const lower = String(value || '').trim().toLowerCase();
-        if (!lower) return 'sub';
-        if (/(^|\b)(dub|eng|english)(\b|$)/.test(lower)) return 'dub';
-        return 'sub';
-    };
     const scoreStream = useCallback((stream: StreamLink) => {
         const isOffline = stream.provider === 'Offline Storage' ||
             stream.server === 'offline' ||
@@ -332,7 +327,7 @@ export function useStreams(scraperSession: string | null, animeTitle?: string, a
         const isEpisodeSwitch = !isServerSwitch;
 
         if (isEpisodeSwitch) {
-            preferredAudioRef.current = 'sub';
+            preferredAudioRef.current = getAnimeAudio();
             setStreamLoading(true);
             // Evict stale cache for the OLD episode and ALL prefetched alternate servers
             // so we never accidentally serve data from the wrong episode.
@@ -506,8 +501,8 @@ export function useStreams(scraperSession: string | null, animeTitle?: string, a
         setCurrentEpisode(null);
         setAllStreams([]);
         setSelectedStreamIndex(0);
-        setSelectedAudio('sub');
-        preferredAudioRef.current = 'sub';
+        setSelectedAudio(getAnimeAudio());
+        preferredAudioRef.current = getAnimeAudio();
         setSelectedServer(getPreferredStreamServer());
         setStreamLoading(false);
         setServerSwitchLoading(false);
@@ -547,6 +542,7 @@ export function useStreams(scraperSession: string | null, animeTitle?: string, a
     }, [currentEpisode, selectedServer, getEpisodeCacheKey]);
 
     const handleAudioChange = useCallback((audio: 'sub' | 'dub') => {
+        setAnimeAudio(audio);
         preferredAudioRef.current = audio;
         if (!availableAudios.includes(audio)) {
             if (currentEpisode) {

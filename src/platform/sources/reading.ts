@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { MangaChapter } from '../../types/manga';
 import type { LNChapterContent } from '../../types/ln';
-import { normalizeNovelTitle, detectNovelEdition } from '../../utils/novelIdentity';
+import { novelBaseTitle, detectNovelEdition } from '../../utils/novelIdentity';
 import { seriesTitle } from '../../utils/seriesIdentity';
 
 type NativeSource = 'comizy' | 'dex' | 'buddy';
@@ -18,7 +18,7 @@ const usable = (url: string) => /^https:\/\/[^/\s]+\//i.test(url);
 
 async function findTitle(source: 'buddy' | 'comizy', titles: string[]) {
     const novel = source === 'buddy';
-    const normalize = novel ? normalizeNovelTitle : seriesTitle;
+    const normalize = novel ? novelBaseTitle : seriesTitle;
     const names = new Set(titles.map(normalize).filter(Boolean));
     for (const q of [...new Set(titles.filter(Boolean))].slice(0, 2)) {
         const results = await request<Hit[]>(source, 'search', q.replace(/\s*\((?:light novel|ln|wn|web novel)\)/ig, ''));
@@ -33,8 +33,16 @@ async function findTitle(source: 'buddy' | 'comizy', titles: string[]) {
     return null;
 }
 
-export async function findBuddy(titles: string[]) {
-    const match = await findTitle('buddy', titles);
+// Provider titles that differ substantially from both AniList title variants.
+const buddyAliases = new Map([
+    ['101225', 'Instant Death'],
+    ['159977', 'Story About Buying My Classmate Once A Week'],
+    ['98610', '86 Eighty Six'],
+]);
+
+export async function findBuddy(titles: string[], anilistId?: string) {
+    const alias = buddyAliases.get(anilistId || '');
+    const match = await findTitle('buddy', alias ? [alias, ...titles] : titles);
     return match ? 'buddy:' + cleanPath(match.url).split('/').pop() : null;
 }
 

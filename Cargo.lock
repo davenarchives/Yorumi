@@ -5956,7 +5956,7 @@ dependencies = [
 
 [[package]]
 name = "yorumi"
-version = "5.1.0"
+version = "5.1.1"
 dependencies = [
  "base64 0.22.1",
  "cc",
@@ -5978,7 +5978,7 @@ dependencies = [
 
 [[package]]
 name = "yorumi-core"
-version = "5.1.0"
+version = "5.1.1"
 dependencies = [
  "async-trait",
  "axum",

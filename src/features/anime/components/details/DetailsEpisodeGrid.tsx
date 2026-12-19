@@ -1,5 +1,7 @@
+import AnimeAudioPicker from '../../../../components/ui/AnimeAudioPicker';
+import { getAnimeAudio, matchesDownloadAudio, setAnimeAudio, subscribeAnimeAudio } from '../../../../utils/animeAudio';
 import { isNativeDesktop } from '../../../../platform/runtime';
-import { memo, useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { memo, useSyncExternalStore, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { ArrowUpDown, Check, ChevronDown, Download, FolderOpen, Play } from 'lucide-react';
 import type { Episode, Anime } from '../../../../types/anime';
 import type { StreamLink } from '../../../../types/stream';
@@ -451,6 +453,7 @@ export default function DetailsEpisodeGrid({
 }: DetailsEpisodeGridProps) {
     const { isEpisodeDownloaded, getDownloadProgress, startDownload, cancelDownload, deleteDownload } = useDownloads();
     const [resolvingEpisodes, setResolvingEpisodes] = useState<Set<number>>(new Set());
+    const audio = useSyncExternalStore(subscribeAnimeAudio, getAnimeAudio);
     const [downloadErrors, setDownloadErrors] = useState<Map<number, string>>(new Map());
     const [descending, setDescending] = useState(false);
     const [toolbarDownloadMenuOpen, setToolbarDownloadMenuOpen] = useState(false);
@@ -489,17 +492,15 @@ export default function DetailsEpisodeGrid({
             setResolvingEpisodes((prev) => new Set(prev).add(epNum));
             try {
                 const preferredProvider = getPreferredStreamServer();
-                // On Android (USES_LOCAL_SOURCES), all providers route through getLocalHiAnimeStreams,
-                // so query once with full malId + altTitles instead of hammering the local scraper 4x.
                 const providers = USES_LOCAL_SOURCES
-                    ? [preferredProvider]
+                    ? preferredProvider === 'himmel' ? ['himmel', 'frieren'] : [preferredProvider, 'himmel']
                     : [
                         preferredProvider,
                         ...STREAM_SERVER_OPTIONS.map(({ key }) => key).filter((key) => key !== preferredProvider),
                     ];
 
                 const rankDownloadCandidates = (streams: StreamLink[]): StreamLink[] => {
-                    const playable = streams.filter((s) => (s.directUrl || s.url) && !s.isEmbed);
+                    const playable = streams.filter(s => matchesDownloadAudio(s, audio));
                     const downloadable = playable.filter(
                         (s) => s.isHls || Boolean(s.url && (s.url.includes('.m3u8') || s.url.includes('.mp4') || s.url.includes('/api/scraper/proxy')))
                     );
@@ -509,23 +510,25 @@ export default function DetailsEpisodeGrid({
                     return [...withSubs, ...withoutSubs, ...rest];
                 };
 
-                const providerResults = await Promise.allSettled(
-                    providers.map((provider) =>
-                        getStreamData(ep, scraperSession || animeTitle, {
-                            title: animeTitle,
-                            titles: altTitles,
-                            anilistId,
-                            malId,
-                            provider,
-                        })
-                    )
-                );
-
                 const seenUrls = new Set<string>();
                 const candidates: StreamLink[] = [];
-                for (const result of providerResults) {
-                    if (result.status !== 'fulfilled' || !Array.isArray(result.value)) continue;
-                    for (const stream of rankDownloadCandidates(result.value)) {
+                const resolveProvider = async (provider: string) => {
+                    const streams = await getStreamData(ep, scraperSession || animeTitle, {
+                        title: animeTitle, titles: altTitles, anilistId, malId, provider,
+                    });
+                    return rankDownloadCandidates(streams || []);
+                };
+                // Keep the preferred server first. Avoid waiting on a second native
+                // source when the first already has the requested audio.
+                const results = USES_LOCAL_SOURCES
+                    ? await Promise.allSettled([resolveProvider(providers[0])])
+                    : await Promise.allSettled(providers.map(resolveProvider));
+                if (USES_LOCAL_SOURCES && (results[0].status === 'rejected' || !results[0].value.length)) {
+                    results.push(...await Promise.allSettled([resolveProvider(providers[1])]));
+                }
+                for (const result of results) {
+                    if (result.status !== 'fulfilled') continue;
+                    for (const stream of result.value) {
                         const primaryUrl = String(stream.directUrl || stream.url || '').trim();
                         if (!primaryUrl || seenUrls.has(primaryUrl)) continue;
                         seenUrls.add(primaryUrl);
@@ -541,7 +544,7 @@ export default function DetailsEpisodeGrid({
                 });
 
                 if (candidates.length === 0) {
-                    throw new Error('No downloadable stream source found for this episode');
+                    throw new Error(`${audio === 'dub' ? 'Dub' : 'Sub'} unavailable for this episode. Try another audio option.`);
                 }
 
                 // Persist episode thumbnail & title for offline viewing
@@ -568,7 +571,7 @@ export default function DetailsEpisodeGrid({
                             referer: candidate.referer,
                             isHls: candidate.isHls,
                             quality: candidate.quality,
-                            audio: (candidate.audio === 'dub' ? 'dub' : 'sub') as 'sub' | 'dub',
+                            audio,
                             subtitles: candidate.subtitles,
                         });
                         succeeded = true;
@@ -603,7 +606,7 @@ export default function DetailsEpisodeGrid({
                 });
             }
         },
-        [animeId, animeTitle, animeImage, fallbackCoverImage, scraperSession, anilistId, malId, altTitles, startDownload, reserve]
+        [animeId, animeTitle, animeImage, fallbackCoverImage, scraperSession, anilistId, malId, altTitles, startDownload, reserve, audio]
     );
 
     const releasedEpisodes = useMemo(
@@ -689,59 +692,71 @@ export default function DetailsEpisodeGrid({
         [seasonChips]
     );
     const compactSeasonLabel = activeSeasonChip ? getCompactSeasonLabel(activeSeasonChip, animeTitle) : '';
+    const arcLabel = compactSeasonLabel.split(/[:：]\s+/).at(-1)?.trim();
     const activeSeasonLabel = seasonChips.length <= 1 && !/\b(?:season|cour|part)\s*\d+\b/i.test(compactSeasonLabel)
         ? `Season ${activeSeasonChip?.tmdbSeasonNumber || 1}`
-        : compactSeasonLabel || 'Season 1';
+        : arcLabel || compactSeasonLabel || 'Season 1';
 
     return (
         <div className="pt-1">
+            {isMovie && <div className="mb-4 flex justify-end"><AnimeAudioPicker value={audio} onChange={setAnimeAudio} /></div>}
+            {downloadErrors.size > 0 && (
+                <p role="status" className="mb-3 text-sm text-red-300">
+                    {Array.from(downloadErrors.values()).at(-1)}
+                </p>
+            )}
             {/* Episode Toolbar: Season Dropdown + Search Episodes + Oldest/Newest Sort + Watched Count */}
             {!isMovie && (
                 <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
                         {/* Season Dropdown Pill */}
-                        <div ref={seasonMenuRef} className="relative w-full sm:w-auto">
-                            {seasonChips.length > 1 ? <button
-                                type="button"
-                                onClick={() => setSeasonMenuOpen((prev) => !prev)}
-                                className={`flex h-10 w-full sm:w-auto items-center justify-between gap-2 rounded-full bg-white/[0.10] px-4 text-[14px] font-bold text-white transition-colors border-0 outline-none focus:outline-none ${
-                                    seasonChips.length > 1 ? 'hover:bg-white/[0.15] cursor-pointer' : 'cursor-default'
-                                }`}
-                            >
-                                <span className="max-w-[180px] truncate">{activeSeasonLabel}</span>
-                                <ChevronDown
-                                    className={`h-4 w-4 text-white/75 transition-transform duration-200 ${
-                                        seasonMenuOpen ? 'rotate-180' : ''
+                        <div className="flex w-full min-w-0 items-center justify-between gap-2 sm:w-auto">
+                            <div ref={seasonMenuRef} className="relative min-w-0 flex-1 sm:flex-none">
+                                {seasonChips.length > 1 ? <button
+                                    type="button"
+                                    aria-expanded={seasonMenuOpen}
+                                    aria-label={`Choose season: ${compactSeasonLabel}`}
+                                    onClick={() => setSeasonMenuOpen((prev) => !prev)}
+                                    className={`flex h-10 w-full sm:w-auto items-center justify-between gap-2 rounded-full bg-white/[0.10] px-4 text-[14px] font-bold text-white transition-colors border-0 outline-none focus:outline-none ${
+                                        seasonChips.length > 1 ? 'hover:bg-white/[0.15] cursor-pointer' : 'cursor-default'
                                     }`}
-                                />
-                            </button> : (
-                                <span className="flex h-10 items-center px-4 text-[14px] font-bold text-white">
-                                    {activeSeasonLabel}
-                                </span>
-                            )}
+                                >
+                                    <span className="min-w-0 max-w-[180px] truncate">{activeSeasonLabel}</span>
+                                    <ChevronDown
+                                        className={`h-4 w-4 shrink-0 text-white/75 transition-transform duration-200 ${
+                                            seasonMenuOpen ? 'rotate-180' : ''
+                                        }`}
+                                    />
+                                </button> : (
+                                    <span className="block h-10 truncate px-4 text-[14px] font-bold leading-10 text-white">
+                                        {activeSeasonLabel}
+                                    </span>
+                                )}
 
-                            {seasonMenuOpen && seasonChips.length > 1 && (
-                                <div className="absolute left-0 top-full z-30 mt-2 max-h-72 min-w-[200px] overflow-y-auto rounded-2xl bg-[#161616] p-1.5 shadow-2xl">
-                                    {seasonChips.map((season) => (
-                                        <button
-                                            key={season.id}
-                                            type="button"
-                                            onClick={() => {
-                                                setSeasonMenuOpen(false);
-                                                onSeasonClick?.(season);
-                                            }}
-                                            className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-[13.5px] font-bold transition-colors border-0 outline-none focus:outline-none cursor-pointer ${
-                                                season.isActive
-                                                    ? 'bg-white/[0.14] text-white'
-                                                    : 'text-white/75 hover:bg-white/[0.08] hover:text-white'
-                                            }`}
-                                        >
-                                            <span className="truncate">{getCompactSeasonLabel(season, animeTitle)}</span>
-                                            {season.isActive && <Check className="h-4 w-4 shrink-0 text-white" />}
-                                        </button>
-                                    ))}
-                                </div>
-                            )}
+                                {seasonMenuOpen && seasonChips.length > 1 && (
+                                    <div className="absolute inset-x-0 top-full z-30 mt-2 max-h-[min(45dvh,18rem)] overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-[#161616]/95 p-1.5 shadow-2xl backdrop-blur-xl">
+                                        {seasonChips.map((season) => (
+                                            <button
+                                                key={season.id}
+                                                type="button"
+                                                aria-current={season.isActive ? 'true' : undefined}
+                                                onClick={() => {
+                                                    setSeasonMenuOpen(false);
+                                                    onSeasonClick?.(season);
+                                                }}
+                                                className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-[13.5px] font-bold transition-colors border-0 outline-none focus:outline-none cursor-pointer ${
+                                                    season.isActive
+                                                        ? 'bg-white/[0.14] text-white'
+                                                        : 'text-white/75 hover:bg-white/[0.08] hover:text-white'
+                                                }`}
+                                            >
+                                                <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{getCompactSeasonLabel(season, animeTitle)}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                            <AnimeAudioPicker value={audio} onChange={setAnimeAudio} />
                         </div>
 
                         {/* Search Episodes Pill Input */}

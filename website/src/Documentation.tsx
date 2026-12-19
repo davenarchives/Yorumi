@@ -95,6 +95,7 @@ const DOC_SECTIONS: DocSection[] = [
     title: 'Changelogs',
     lede: 'Track Yorumi releases, new features, and fixes across desktop, Android and iOS.',
     subsections: [
+      { id: 'release-v5-1-1', label: 'v5.1.1' },
       { id: 'release-v5-1-0', label: 'v5.1.0' },
       { id: 'release-v5-0-9', label: 'v5.0.9' },
       { id: 'release-v5-0-8', label: 'v5.0.8' },
@@ -111,6 +112,20 @@ const DOC_SECTIONS: DocSection[] = [
 ];
 
 const CHANGELOG_ENTRIES = [
+  {
+    id: 'release-v5-1-1',
+    version: 'v5.1.1',
+    date: 'December 19, 2026',
+    summary: 'Choose Sub or Dub for playback and downloads, resume from Spotlight or details, and try Chitanda for Japanese light novels.',
+    highlights: [
+      { title: 'Sub and Dub', body: 'Choose audio above Episodes or in player settings. Yorumi remembers your choice for playback and downloads. Single and batch downloads report unavailable audio so you can choose another source or language.' },
+      { title: 'Resume', body: 'Tap Resume in Spotlight or details to return to your saved episode and timestamp or the last available manga or novel chapter. Reading history can use a saved novel title and cover when a provider link lacks catalog details.' },
+      { title: 'Light novels', body: 'Latest Updates keeps the full AniList list in its original order. Open a novel to look up chapters. Tap the provider name to try Chitanda (Baka-Tsuki), Klein (NovelBuddy), Violet (NovelCool) or Maomao (NovGo). Klein and Violet recognize more title variations. Some catalog entries have no available chapters. Manga updates still use MangaKatana.' },
+      { title: 'Mobile player', body: 'Settings slide up below the video. Scroll to the top and drag down to close, just like Explore episodes. The Android navigation bar follows the sheet color. Playback icons keep their tap areas without dark circles. Long season names wrap inside the dropdown beside Sub and Dub.' },
+      { title: 'Mobile browsing', body: 'Spotlight shows two complete lines of the synopsis. Find Downloaded only in the menu without a blue banner or dot. Pull down near the top to refresh content without restarting the app. Player gestures and pending anime downloads are protected.' },
+      { title: 'Anime servers', body: 'Himmel now uses Miruro. If the source is unavailable, try another server.' },
+    ],
+  },
   {
     id: 'release-v5-1-0',
     version: 'v5.1.0',

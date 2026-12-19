@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { Send, X, Smile, Play, LogOut, ArrowLeft } from 'lucide-react';
 import { Browser } from '@capacitor/browser';
 import { isNativeMobile, isTauri } from '../../platform/runtime';
-import { useAppPrefs } from '../../utils/appPrefs';
 
 export interface NowWatchingRef {
     label: string;
@@ -141,8 +140,6 @@ const getLiveNowWatching = (): NowWatchingRef | undefined => {
 
 export default function GlobalChatDrawer({ isOpen, onClose, asPage = false }: GlobalChatDrawerProps) {
     const navigate = useNavigate();
-    const { downloadedOnly } = useAppPrefs();
-    const hasTopBanner = downloadedOnly;
     const bridgeUrl = getBridgeUrl();
     const [session, setSession] = useState<DiscordChatSession | null>(readDiscordSession);
     const [signingIn, setSigningIn] = useState(false);
@@ -337,7 +334,7 @@ export default function GlobalChatDrawer({ isOpen, onClose, asPage = false }: Gl
     if (!isOpen) return null;
 
     const containerClass = asPage
-        ? 'flex h-[calc(100dvh-var(--yorumi-mode-banner-height,0px))] w-full flex-col bg-[#0a0a0a] text-white'
+        ? 'flex h-[100dvh] w-full flex-col bg-[#0a0a0a] text-white'
         : 'fixed right-3 top-[calc(max(env(safe-area-inset-top,0px),16px)+3.5rem)] md:top-10 z-[2147483610] flex h-[56vh] md:h-[52vh] min-h-[340px] max-h-[520px] w-[360px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0d0e12]/85 md:bg-[#0d0e12]/80 backdrop-blur-2xl shadow-2xl shadow-black/80';
 
     return (
@@ -351,9 +348,7 @@ export default function GlobalChatDrawer({ isOpen, onClose, asPage = false }: Gl
                 <div
                     className="flex items-center gap-3 border-b border-white/[0.08] bg-[#0a0a0a] px-3 pb-3"
                     style={{
-                        paddingTop: hasTopBanner
-                            ? '10px'
-                            : 'calc(max(env(safe-area-inset-top, 0px), 14px) + 6px)',
+                        paddingTop: 'calc(max(env(safe-area-inset-top, 0px), 14px) + 6px)',
                     }}
                 >
                     <button

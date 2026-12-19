@@ -9,13 +9,20 @@ export const detectNovelEdition = (value: string): NovelEditionKind => {
 
 export const foldNovelAccents = (value: string) => value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
 
-export const normalizeNovelTitle = (value: string) => foldNovelAccents(String(value || ''))
+// For provider comparisons only, after checking edition compatibility.
+export const novelBaseTitle = (value: string) => foldNovelAccents(String(value || ''))
     .toLowerCase()
     .replace(/['\u2019\u2018`]/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .replace(/\b(light novel|web novel|novel|ln|wn|volume|vol)\s*\d*\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+export const normalizeNovelTitle = (value: string) => {
+    const base = novelBaseTitle(value);
+    const edition = detectNovelEdition(value);
+    return base && edition !== 'unknown' ? [base, edition].join(':') : base;
+};
 
 export const isConfirmedNovelMatch = (
     expectedTitles: string[],
@@ -26,10 +33,12 @@ export const isConfirmedNovelMatch = (
     if (expectedEdition !== 'unknown' && candidateEdition !== 'unknown' && candidateEdition !== expectedEdition) {
         return false;
     }
-    const candidate = normalizeNovelTitle(candidateTitle);
+    const candidate = novelBaseTitle(candidateTitle);
     if (!candidate || /eroge|fanfic|fan fiction|woke up in|buff system|reincarnated in|system in|reacts to|reaction|multi verse/i.test(candidate)) return false;
     return expectedTitles.some((title) => {
-        const expected = normalizeNovelTitle(title);
+        const edition = detectNovelEdition(title);
+        if (edition !== 'unknown' && candidateEdition !== 'unknown' && candidateEdition !== edition) return false;
+        const expected = novelBaseTitle(title);
         if (!expected) return false;
         if (candidate === expected) return true;
         if (expected.length >= 6 && (candidate.startsWith(`${expected} `) || expected.startsWith(`${candidate} `))) {

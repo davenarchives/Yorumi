@@ -132,10 +132,10 @@ const LNChapterList = ({
                         const progress = getDownloadProgress(novelId, ch.id);
                         const isDownloading = progress?.status === 'queued' || progress?.status === 'downloading';
 
-                        const titleMatch = ch.title.match(/^(Arc\s+\d+[\s–—,-]*(?:Chapter\s*)?[\d.]+|Vol(?:ume)?\s*[\d.]+\s*(?:Chapter\s*)?[\d.]+|Chapter\s+[\d.]+|Ch\.\s*[\d.]+)(?:\s*[:–—,-]\s*["'«]?(.*?)["'»]?)?$/i);
-                        const mainStr = titleMatch ? titleMatch[1].trim() : ch.title.split(/[:–—]/)[0].trim();
-                        const subMatch = titleMatch ? titleMatch[2] : (ch.title.includes(':') || ch.title.includes('–') ? ch.title.split(/[:–—]/).slice(1).join(' ').trim() : '');
-                        const subtitleStr = subMatch ? subMatch.replace(/^["'«]|["'»]$/g, '').trim() : '';
+                        const titleMatch = ch.title.match(/^(Arc\s+\d+[\sâ€“â€”,-]*(?:Chapter\s*)?[\d.]+|Vol(?:ume)?\s*[\d.]+\s*(?:Chapter\s*)?[\d.]+|Chapter\s+[\d.]+|Ch\.\s*[\d.]+)(?:\s*[:â€“â€”,-]\s*["'Â«]?(.*?)["'Â»]?)?$/i);
+                        const mainStr = titleMatch ? titleMatch[1].trim() : ch.title.split(/[:â€“â€”]/)[0].trim();
+                        const subMatch = titleMatch ? titleMatch[2] : (ch.title.includes(':') || ch.title.includes('â€“') ? ch.title.split(/[:â€“â€”]/).slice(1).join(' ').trim() : '');
+                        const subtitleStr = subMatch ? subMatch.replace(/^["'Â«]|["'Â»]$/g, '').trim() : '';
 
                         return (
                             <div
@@ -197,10 +197,10 @@ const LNChapterList = ({
                         const progress = getDownloadProgress(novelId, ch.id);
                         const isDownloading = progress?.status === 'queued' || progress?.status === 'downloading';
 
-                        const titleMatch = ch.title.match(/^(Arc\s+\d+[\s–—,-]*(?:Chapter\s*)?[\d.]+|Vol(?:ume)?\s*[\d.]+\s*(?:Chapter\s*)?[\d.]+|Chapter\s+[\d.]+|Ch\.\s*[\d.]+)(?:\s*[:–—,-]\s*["'«]?(.*?)["'»]?)?$/i);
-                        const mainStr = titleMatch ? titleMatch[1].trim() : ch.title.split(/[:–—]/)[0].trim();
-                        const subMatch = titleMatch ? titleMatch[2] : (ch.title.includes(':') || ch.title.includes('–') ? ch.title.split(/[:–—]/).slice(1).join(' ').trim() : '');
-                        const subtitleStr = subMatch ? subMatch.replace(/^["'«]|["'»]$/g, '').trim() : '';
+                        const titleMatch = ch.title.match(/^(Arc\s+\d+[\sâ€“â€”,-]*(?:Chapter\s*)?[\d.]+|Vol(?:ume)?\s*[\d.]+\s*(?:Chapter\s*)?[\d.]+|Chapter\s+[\d.]+|Ch\.\s*[\d.]+)(?:\s*[:â€“â€”,-]\s*["'Â«]?(.*?)["'Â»]?)?$/i);
+                        const mainStr = titleMatch ? titleMatch[1].trim() : ch.title.split(/[:â€“â€”]/)[0].trim();
+                        const subMatch = titleMatch ? titleMatch[2] : (ch.title.includes(':') || ch.title.includes('â€“') ? ch.title.split(/[:â€“â€”]/).slice(1).join(' ').trim() : '');
+                        const subtitleStr = subMatch ? subMatch.replace(/^["'Â«]|["'Â»]$/g, '').trim() : '';
 
                         return (
                             <div
@@ -218,7 +218,7 @@ const LNChapterList = ({
                                             <span>{ch.releaseDate || 'Recent'}</span>
                                             {author && (
                                                 <>
-                                                    <span>•</span>
+                                                    <span>â€¢</span>
                                                     <span className="truncate max-w-[140px] sm:max-w-[220px]">
                                                         {author}
                                                     </span>
@@ -282,7 +282,20 @@ export default function LNDetailsPage() {
         setActiveSectionTab('chapters');
     }, [id]);
 
-    const routeLN = (location.state as { ln?: LightNovel } | null)?.ln ?? null;
+    const { continueReadingList } = useContinueLNReading();
+    const passedNovel = (location.state as { ln?: LightNovel } | null)?.ln;
+    const savedNovel = continueReadingList.find(entry => String(entry.novelId) === id);
+    const savedTitle = savedNovel?.novelTitle;
+    const savedCover = savedNovel?.coverImage || '';
+    // Provider-only links may have no catalog metadata. Seed the same lookup as Spotlight.
+    const routeLN = useMemo<LightNovel | null>(() => {
+        if (passedNovel) return passedNovel;
+        if (!id || !savedTitle) return null;
+        return {
+            id, title: savedTitle,
+            images: { jpg: { image_url: savedCover, large_image_url: savedCover } },
+        };
+    }, [passedNovel, id, savedTitle, savedCover]);
 
     const [serverLN, setServerLN] = useState<LightNovel | null>(routeLN);
     const [chapters, setChapters] = useState<LNChapter[]>([]);
@@ -294,7 +307,6 @@ export default function LNDetailsPage() {
 
     const { isInLNReadList, toggleLNReadList } = useLNReadList();
     const { isFavorite: isFavoriteLN, addFavorite: addFavoriteLN, removeFavorite: removeFavoriteLN } = useFavoriteLN();
-    const { continueReadingList } = useContinueLNReading();
     const { downloads: lnDownloads, downloadAll: downloadAllLN } = useLNDownloads();
 
     const isDesktopApp = supportsReadingExports();
@@ -303,10 +315,8 @@ export default function LNDetailsPage() {
         downloadService.openDownloadsFolder('LightNovels');
     }, []);
 
-    const currentProgress = useMemo(() => {
-        if (!id) return null;
-        return continueReadingList.find((entry) => String(entry.novelId) === String(id));
-    }, [id, continueReadingList]);
+    const currentProgress = savedNovel ?? continueReadingList.find(entry =>
+        String(entry.novelId) === (serverLN?.scraper_id || routeLN?.scraper_id));
 
     const readChapters = useMemo(() => {
         const set = new Set<string>();
@@ -587,9 +597,21 @@ export default function LNDetailsPage() {
         });
     }, [displayTitle, lnId, ln, navigate]);
 
+    const resumeChapter = currentProgress && (
+        effectiveChapters.find(ch => String(ch.id) === String(currentProgress.chapterId))
+        ?? effectiveChapters.find(ch => ch.number > 0 && ch.number === currentProgress.chapterNumber)
+    );
+    const startChapter = resumeChapter || effectiveChapters[0];
+
+    useEffect(() => {
+        if (location.state?.autoRead && startChapter && (!currentProgress || resumeChapter)) {
+            handleChapterClick(startChapter);
+        }
+    }, [location.state, startChapter, currentProgress, resumeChapter, handleChapterClick]);
+
     useEffect(() => {
         if (displayTitle) {
-            document.title = `${displayTitle} • Yorumi`;
+            document.title = `${displayTitle} â€¢ Yorumi`;
         }
         return () => {
             document.title = 'Yorumi';
@@ -694,9 +716,8 @@ export default function LNDetailsPage() {
                     inFavorites={isFavoriteLN(lnId)}
                     loading={loadingChapters && !effectiveChapters.length}
                     canRead={effectiveChapters.length > 0}
-                    readLabel="Read"
+                    readLabel={resumeChapter ? 'Resume' : 'Read'}
                     onRead={() => {
-                        const startChapter = currentProgress ? effectiveChapters.find((chapter) => String(chapter.id) === String(currentProgress.chapterId)) || effectiveChapters[0] : effectiveChapters[0];
                         if (startChapter) handleChapterClick(startChapter);
                     }}
                     onToggleList={() => toggleLNReadList({ id: ln.id, title: displayTitle, image: cover, score: ln.score, mediaStatus: ln.status, type: ln.type, synopsis: ln.synopsis, genres: ln.genres?.map((genre) => genre.name), totalCount: effectiveChapters.length || ln.chapters || undefined })}
@@ -851,16 +872,13 @@ export default function LNDetailsPage() {
                     <button
                         type="button"
                         onClick={() => {
-                            const startChapter = currentProgress
-                                ? effectiveChapters.find((c) => String(c.id) === String(currentProgress.chapterId)) || effectiveChapters[0]
-                                : effectiveChapters[0];
                             if (startChapter) handleChapterClick(startChapter);
                         }}
                         className={`flex items-center justify-center py-3.5 rounded-2xl bg-[#5b4b72]/95 hover:bg-[#6d5a88] text-white font-bold text-sm shadow-2xl shadow-black/80 border border-white/10 backdrop-blur-md active:scale-95 transition-all duration-500 ease-out cursor-pointer ${compactFab ? 'w-14 px-0 gap-0' : 'px-5 gap-2'}`}
                     >
                         <Play className="w-4 h-4 fill-white text-white" />
                         <span className={`overflow-hidden whitespace-nowrap transition-all ${compactFab ? 'max-w-0 opacity-0' : 'max-w-24 opacity-100'}`}>
-                            {currentProgress ? 'Continue' : 'Start'}
+                            {resumeChapter ? 'Resume' : 'Start'}
                         </span>
                     </button>
                 </div>

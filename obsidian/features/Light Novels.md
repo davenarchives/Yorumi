@@ -18,8 +18,13 @@ source_paths:
 - The novel home uses the anime-style full-height reading spotlight and section headers with landscape cards matching the anime card presentation and chapter badges for titles not marked finished. The spotlight displays a three-cover carousel on desktop, full-screen banner or cover artwork blurred to match its details page on desktop and mobile, yellow controls, a shared rating and metadata row, and a four-line synopsis.
 
 - Catalog/curated metadata identifies the title.
-- Tauri details label NovGo (anf) as Maomao, NovelBuddy (buddy) as Klein and NovelCool (cool) as Violet. Latest Updates shows AniList NOVEL metadata sorted by update time, independently of chapter availability. The dropdown beside More like this shows only provider aliases. The legacy NovelBin adapter keeps nb and nf identifiers readable. Old nf preferences select Violet. Native NovelCool search excludes manga, checks edition and title and pins chapter links to the original provider. See src/platform/sources/novelcool.ts and src-tauri/src/commands/reading.rs. See [[decisions/Reading source identity]].
+- Tauri details label NovGo (anf) as Maomao, NovelBuddy (buddy) as Klein, NovelCool (cool) as Violet and Baka-Tsuki (bt) as Chitanda. Latest Updates shows AniList NOVEL metadata sorted by update time, independently of chapter availability. The dropdown beside More like this shows only provider aliases. The legacy NovelBin adapter keeps nb and nf identifiers readable. Old nf preferences select Violet. Native NovelCool search excludes manga, checks edition and title and pins chapter links to the original provider. See src/platform/sources/novelcool.ts and src-tauri/src/commands/reading.rs. See [[decisions/Reading source identity]].
 - Browser/Electron use `/api/ln`; native mobile registers NovelBin locally as `novelbin` with kind `novel`.
+
+## Japanese title lookup
+
+- Keep Latest Updates on the original AniList query, order and cache. Never probe, filter or reorder cards for availability. On details, the native resolver checks Baka-Tsuki project pages by exact title and accepts only listed, same-project volume chapters. Empty or withdrawn projects fall through to the other sources in automatic mode. The reader and downloader both use bt:series/part IDs. Explicit source preferences still win.
+- NovelBuddy aliases use AniList IDs to avoid applying shortened names to sequels. NovelCool can query the shorter title but still checks the full result and edition.
 
 ## Flow
 

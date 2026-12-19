@@ -53,7 +53,7 @@ import { isNativeMobile, isTauri } from '../platform/runtime';
 import GlobalChatDrawer from '../components/shared/GlobalChatDrawer';
 import { DiscordBrandIcon } from '../components/shared/DiscordInviteModal';
 
-const APP_VERSION = '5.1.0';
+const APP_VERSION = '5.1.1';
 const RECENT_SEARCHES_KEY = 'yorumi_recent_searches_global_v1';
 const DISCORD_SESSION_KEY = 'yorumi_discord_chat_session_v1';
 const DEFAULT_BRIDGE_URL = 'https://yorumibot-1.onrender.com';
@@ -184,8 +184,6 @@ function MenuPageShell({
 }) {
     const navigate = useNavigate();
     const embeddedCtx = useContext(MenuDrawerEmbeddedContext);
-    const { downloadedOnly } = useAppPrefs();
-    const hasTopBanner = downloadedOnly;
 
     if (embeddedCtx) {
         return (
@@ -193,7 +191,7 @@ function MenuPageShell({
                 <header
                     className="shrink-0 flex items-center gap-2 border-b border-white/[0.08] bg-transparent px-3 py-3"
                     style={
-                        isNativeMobile() && !hasTopBanner
+                        isNativeMobile()
                             ? { paddingTop: 'calc(max(env(safe-area-inset-top, 0px), 16px) + 0.35rem)' }
                             : undefined
                     }
@@ -237,8 +235,8 @@ function MenuPageShell({
             <header
                 className="sticky z-30 flex items-center gap-3 border-b border-white/[0.08] bg-[#0a0a0a] px-3 pb-3"
                 style={{
-                    top: hasTopBanner ? 'var(--yorumi-mode-banner-height, 0px)' : '0px',
-                    paddingTop: hasTopBanner ? '10px' : 'calc(max(env(safe-area-inset-top, 0px), 14px) + 6px)',
+                    top: '0px',
+                    paddingTop: 'calc(max(env(safe-area-inset-top, 0px), 14px) + 6px)',
                 }}
             >
                 <button
