@@ -685,11 +685,13 @@ class ScraperService {
             'frieren', 'hianime',
             'stark', 'start', 'anikoto',
             'fern', 'animegg',
-            'himmel', 'reanime'
+            'himmel', 'miruro', 'reanime'
         ];
         if (customProviders.includes(provider)) {
             const title = String(options?.title || this.queryFromSessionSlug(animeSession)).trim();
-            const parsedAnilistId = parseInt(animeSession, 10);
+            const parsedAnilistId = ['miruro', 'himmel', 'reanime'].includes(provider)
+                ? Number(String(animeSession).replace(/^al-/, ''))
+                : parseInt(animeSession, 10);
             const anilistId = options?.anilistId || (!isNaN(parsedAnilistId) && parsedAnilistId > 0 ? parsedAnilistId : undefined);
             let effectiveProvider = provider;
             if (provider === 'auto' || provider === 'anidb' || provider === 'frieren') {
@@ -698,11 +700,11 @@ class ScraperService {
                 effectiveProvider = 'anikoto';
             } else if (provider === 'fern') {
                 effectiveProvider = 'animegg';
-            } else if (provider === 'himmel') {
-                effectiveProvider = 'reanime';
+            } else if (provider === 'himmel' || provider === 'reanime') {
+                effectiveProvider = 'miruro';
             }
 
-            const tmdbTarget = (effectiveProvider === 'hianime' || effectiveProvider === 'anidb')
+            const tmdbTarget = (effectiveProvider === 'miruro' || effectiveProvider === 'hianime' || effectiveProvider === 'anidb')
                 ? null
                 : await tmdbService.resolveMediaTarget({ 
                     title, 
@@ -724,18 +726,18 @@ class ScraperService {
             });
             
             if (streamResponse?.m3u8) {
-                const isHls = /\.m3u8?(?:[?#]|$)/i.test(streamResponse.m3u8);
+                const isHls = streamResponse.source === 'miruro' || /\.m3u8?(?:[?#]|$)/i.test(streamResponse.m3u8);
                 const referer = streamResponse.referer || '';
                 const actualSource = String(streamResponse.source || provider).trim().toLowerCase();
                 const isProxiedSource = [
                     'anineko', 'anidb', 'hianime', 'frieren',
                     'anikoto', 'stark', 'start',
-                    'reanime', 'himmel',
+                    'miruro', 'reanime', 'himmel',
                     'animegg', 'fern'
                 ].includes(actualSource) || [
                     'hianime', 'frieren',
                     'anikoto', 'stark', 'start',
-                    'reanime', 'himmel',
+                    'miruro', 'reanime', 'himmel',
                     'animegg', 'fern'
                 ].includes(provider);
                 let proxyMedia = '';
@@ -753,7 +755,7 @@ class ScraperService {
                     ? 'Stark'
                     : (actualSource === 'animegg' || actualSource === 'fern')
                     ? 'Fern'
-                    : (actualSource === 'reanime' || actualSource === 'himmel')
+                    : (actualSource === 'miruro' || actualSource === 'himmel')
                     ? 'Himmel'
                     : actualSource === 'anidb'
                     ? 'Frieren'
@@ -764,7 +766,7 @@ class ScraperService {
                     ? 'stark'
                     : (actualSource === 'animegg' || actualSource === 'fern')
                     ? 'fern'
-                    : (actualSource === 'reanime' || actualSource === 'himmel')
+                    : (actualSource === 'miruro' || actualSource === 'himmel')
                     ? 'himmel'
                     : actualSource;
                 const isEmbedSource = Boolean(streamResponse.isEmbed) || (!isHls && /embed/i.test(masterUrl));
@@ -785,9 +787,10 @@ class ScraperService {
                 }];
 
                 if (streamResponse.dubM3u8 && (primaryAudio !== 'dub' || streamResponse.dubM3u8 !== streamResponse.m3u8)) {
+                    const dubReferer = streamResponse.dubReferer || referer;
                     let dubMasterUrl = streamResponse.dubM3u8;
                     if (isProxiedSource && dubMasterUrl.startsWith('http')) {
-                        dubMasterUrl = `/api/scraper/proxy?url=${encodeURIComponent(dubMasterUrl)}&referer=${encodeURIComponent(referer)}${proxyMedia}`;
+                        dubMasterUrl = `/api/scraper/proxy?url=${encodeURIComponent(dubMasterUrl)}&referer=${encodeURIComponent(dubReferer)}${proxyMedia}`;
                     }
                     streamsList.push({
                         quality: 'auto',
@@ -797,7 +800,7 @@ class ScraperService {
                         url: dubMasterUrl,
                         isHls: true,
                         isEmbed: false,
-                        referer: referer,
+                        referer: dubReferer,
                         subtitles: streamResponse.subtitles || [],
                         directUrl: streamResponse.dubM3u8
                     });
@@ -845,6 +848,8 @@ class ScraperService {
 
                 return streamsList;
             }
+            // Let the player switch server labels when Miruro is unavailable.
+            if (effectiveProvider === 'miruro') return [];
             // If custom provider has no direct stream, seamlessly fall back to AllManga so playback never fails
         }
         // ── AllManga provider ──────────────────────────────────────────────

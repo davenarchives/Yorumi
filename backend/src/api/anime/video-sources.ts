@@ -7,7 +7,7 @@ import { AllMangaScraper } from '../../scraper/allmanga';
 import { AniNekoScraper } from '../../scraper/anineko';
 import { AnikotoScraper } from '../../scraper/anikoto';
 import { HiAnimeScraper } from '../../scraper/hianime';
-import { ReAnimeScraper } from '../../scraper/reanime';
+import { MiruroScraper } from '../../scraper/miruro';
 import { AnimeGGScraper } from '../../scraper/animegg';
 import { cacheGet, cacheSet } from '../../utils/redis-cache';
 import { logger } from '../../core/logger';
@@ -486,7 +486,7 @@ async function fetchAnidbText(url: string, customHeaders?: Record<string, string
 // Default sources for auto-fallback (all return high-quality playable HLS/MP4 streams)
 const hiAnimeSource = new HiAnimeScraper();
 const anikotoSource = new AnikotoScraper();
-const reAnimeSource = new ReAnimeScraper();
+const miruroSource = new MiruroScraper();
 const animeggSource = new AnimeGGScraper();
 const allMangaSource = new AllMangaSource();
 
@@ -494,7 +494,7 @@ const streamableSources: VideoSource[] = [
     hiAnimeSource,
     anikotoSource,
     animeggSource,
-    reAnimeSource,
+    miruroSource,
 ];
 
 // All sources including explicit provider-only sources
@@ -502,7 +502,7 @@ const allSources: VideoSource[] = [
     hiAnimeSource,
     anikotoSource,
     animeggSource,
-    reAnimeSource,
+    miruroSource,
     allMangaSource,
 ];
 
@@ -517,8 +517,8 @@ function orderedSources(requested: string) {
     if (r === 'fern' || r === 'animegg') {
         return [animeggSource];
     }
-    if (r === 'himmel' || r === 'reanime') {
-        return [reAnimeSource];
+    if (r === 'himmel' || r === 'miruro' || r === 'reanime') {
+        return [miruroSource];
     }
     if (!requested || requested === 'auto') return streamableSources;
     const source = allSources.find((item) => item.id === requested);
@@ -528,7 +528,7 @@ function orderedSources(requested: string) {
 export const animeVideoSources = {
     async getStream(anilistId: number, episode: number, requestedSource = 'frieren', options?: { title?: string, titles?: any, tmdbId?: number, format?: string, anilistId?: number }, nocache = false): Promise<StreamResponse | null> {
         const sourceId = String(requestedSource || 'frieren').trim().toLowerCase();
-        const cacheKey = `anime:stream:v121:${anilistId}:${episode}:${sourceId}`;
+        const cacheKey = `anime:stream:v122:${anilistId}:${episode}:${sourceId}`;
         if (!nocache) {
             const cached = await cacheGet<StreamResponse>(cacheKey);
             if (cached) return cached;

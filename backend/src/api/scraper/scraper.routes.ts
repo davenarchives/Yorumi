@@ -646,7 +646,7 @@ router.get('/streams', async (req, res) => {
             const provider = String(req.query.provider || '').trim().toLowerCase();
             const isSessionlessProvider = [
                 'frieren', 'stark', 'start', 'fern', 'himmel',
-                'anikoto', 'reanime', 'hianime', 'auto', 'animegg'
+                'anikoto', 'miruro', 'reanime', 'hianime', 'auto', 'animegg'
             ].includes(provider);
             if (!isSessionlessProvider) {
                 return res.status(400).json({ error: 'anime_session and ep_session are required' });
