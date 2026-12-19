@@ -27,7 +27,7 @@ import { DocumentationGuide, type DocTabId } from './Documentation';
 const RELEASE_VERSION = '5.1.1';
 const RELEASE_TAG = `v${RELEASE_VERSION}`;
 const RELEASES_URL = 'https://github.com/davenarchives/Yorumi/releases';
-const DOWNLOAD_TAG = 'v5.1.0';
+const DOWNLOAD_TAG = RELEASE_TAG;
 const RELEASE_URL = `${RELEASES_URL}/tag/${DOWNLOAD_TAG}`;
 // Keep the iOS beta on the previous version pending a signed upgrade test.
 const IOS_DOWNLOAD_URL = `${RELEASES_URL}/download/v5.0.9/Yorumi.ipa`;
@@ -1190,7 +1190,7 @@ function App() {
               Yorumi
             </span>
             <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-yorumi-main/15 text-yorumi-main">
-              {RELEASE_TAG} preview
+              {RELEASE_TAG}
             </span>
           </button>
 

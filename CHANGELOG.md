@@ -4,6 +4,8 @@
 
 ## [5.1.1] - 2026-12-19
 
+- Updated website downloads and version metadata for Android, Windows, macOS and Linux. The iOS download remains on v5.0.9.
+
 Yorumi **v5.1.1** adds Sub and Dub selection, Resume across all three formats and a new light novel source.
 
 **Android:** Update in place with the signed APK. Keep your existing installation and app data. **iOS** stays on v5.0.9 pending signed upgrade testing.
