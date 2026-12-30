@@ -11,6 +11,7 @@ import userRoutes from '../api/user/user.routes';
 import syncRoutes from '../api/sync/sync.routes';
 import avatarRoutes from '../modules/avatar/avatar.routes';
 import mappingRoutes from '../modules/mapping/mapping.routes';
+import accountRoutes from './account.routes';
 
 const router = Router();
 
@@ -39,5 +40,6 @@ router.use('/user', userRoutes);
 router.use('/sync', syncRoutes);
 router.use('/mapping', mappingRoutes);
 router.use('/avatars', avatarRoutes);
+router.use('/account', accountRoutes);
 
 export default router;

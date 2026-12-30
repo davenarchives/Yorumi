@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::State;
@@ -9,6 +10,7 @@ use axum::routing::any;
 use axum::Router;
 use reqwest::header::{HeaderValue, ACCEPT, RANGE, REFERER, USER_AGENT};
 use tokio::net::TcpListener;
+use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use url::Url;
 
@@ -17,6 +19,173 @@ use crate::media::manifest::rewrite_hls_manifest;
 
 const DEFAULT_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+const IMAGE_ACCEPT_HEADER: &str =
+    "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+
+const MAX_IMAGE_CACHE_BYTES: usize = 48 * 1024 * 1024;
+const MAX_IMAGE_CACHE_ENTRIES: usize = 600;
+const MAX_SINGLE_IMAGE_BYTES: usize = 2_500_000;
+const IMAGE_CACHE_TTL_SECS: u64 = 6 * 60 * 60;
+
+#[derive(Clone)]
+struct CachedImage {
+    content_type: String,
+    body: Vec<u8>,
+    inserted_at: Instant,
+    last_used: u64,
+}
+
+struct ImageCacheState {
+    entries: HashMap<String, CachedImage>,
+    total_bytes: usize,
+    tick: u64,
+}
+
+impl ImageCacheState {
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            total_bytes: 0,
+            tick: 0,
+        }
+    }
+
+    fn get(&mut self, key: &str) -> Option<CachedImage> {
+        let now = Instant::now();
+        let expired = self
+            .entries
+            .get(key)
+            .map(|entry| now.duration_since(entry.inserted_at).as_secs() > IMAGE_CACHE_TTL_SECS)
+            .unwrap_or(false);
+        if expired {
+            if let Some(removed) = self.entries.remove(key) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.body.len());
+            }
+            return None;
+        }
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.last_used = tick;
+            return Some(entry.clone());
+        }
+        None
+    }
+
+    fn insert(&mut self, key: String, content_type: String, body: Vec<u8>) {
+        let len = body.len();
+        if len == 0 || len > MAX_SINGLE_IMAGE_BYTES {
+            return;
+        }
+        if let Some(prev) = self.entries.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.body.len());
+        }
+        while (self.total_bytes + len > MAX_IMAGE_CACHE_BYTES
+            || self.entries.len() >= MAX_IMAGE_CACHE_ENTRIES)
+            && !self.entries.is_empty()
+        {
+            if let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(k, _)| k.clone())
+            {
+                if let Some(removed) = self.entries.remove(&oldest_key) {
+                    self.total_bytes = self.total_bytes.saturating_sub(removed.body.len());
+                }
+            } else {
+                break;
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.total_bytes += len;
+        self.entries.insert(
+            key,
+            CachedImage {
+                content_type,
+                body,
+                inserted_at: Instant::now(),
+                last_used: self.tick,
+            },
+        );
+    }
+}
+
+fn image_cache() -> &'static Mutex<ImageCacheState> {
+    static CACHE: OnceLock<Mutex<ImageCacheState>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(ImageCacheState::new()))
+}
+
+fn image_inflight() -> &'static Mutex<HashMap<String, broadcast::Sender<Option<CachedImage>>>> {
+    static INFLIGHT: OnceLock<Mutex<HashMap<String, broadcast::Sender<Option<CachedImage>>>>> =
+        OnceLock::new();
+    INFLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_image_response(img: CachedImage) -> MediaProxyResponse {
+    MediaProxyResponse {
+        status: StatusCode::OK.as_u16(),
+        headers: vec![
+            ("access-control-allow-origin".to_string(), "*".to_string()),
+            (
+                "access-control-expose-headers".to_string(),
+                "Content-Length, Content-Range, Accept-Ranges".to_string(),
+            ),
+            ("content-type".to_string(), img.content_type),
+            ("content-length".to_string(), img.body.len().to_string()),
+            (
+                "cache-control".to_string(),
+                "public, max-age=604800, immutable".to_string(),
+            ),
+            ("accept-ranges".to_string(), "bytes".to_string()),
+        ],
+        body: img.body,
+    }
+}
+
+fn is_likely_image_url(lower_url: &str) -> bool {
+    lower_url.ends_with(".jpg")
+        || lower_url.ends_with(".jpeg")
+        || lower_url.ends_with(".png")
+        || lower_url.ends_with(".webp")
+        || lower_url.ends_with(".avif")
+        || lower_url.ends_with(".gif")
+        || lower_url.ends_with(".svg")
+        || lower_url.contains(".jpg?")
+        || lower_url.contains(".jpeg?")
+        || lower_url.contains(".png?")
+        || lower_url.contains(".webp?")
+        || lower_url.contains(".avif?")
+        || lower_url.contains(".gif?")
+        || lower_url.contains(".svg?")
+        || lower_url.contains("/imgs/cover/")
+        || lower_url.contains("/covers/")
+}
+
+fn infer_host_referer(target_url: &str) -> Option<&'static str> {
+    let parsed = Url::parse(target_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host.contains("mangakatana") || host.contains("mkcdn") {
+        Some("https://mangakatana.com/")
+    } else if host.contains("mangadex") {
+        Some("https://mangadex.org/")
+    } else if host.contains("novelfire") {
+        Some("https://novelfire.net/")
+    } else if host.contains("novgo") || host.contains("novelbin") || host.contains("allnovelfull") {
+        Some("https://novgo.net/")
+    } else if host.contains("novelcool") {
+        Some("https://www.novelcool.com/")
+    } else if host.contains("novelbuddy") {
+        Some("https://novelbuddy.me/")
+    } else if host.contains("youtube-anime") || host.contains("allanime") || host.contains("allmanga") {
+        Some("https://allmanga.to/")
+    } else if host.contains("animepahe") || host.contains("pahe.") {
+        Some("https://animepahe.si/")
+    } else {
+        None
+    }
+}
 
 /// Platform-agnostic HTTP response produced by `proxy_media_request`.
 pub struct MediaProxyResponse {
@@ -99,37 +268,100 @@ pub async fn proxy_media_request(
         .unwrap_or(false);
     let requested_audio = query_pairs.get("audio").map(|s| s.as_str());
 
-    let mut referer_candidates = Vec::new();
+    let lower_target_url = target_url.to_lowercase();
+    let is_m3u8 = lower_target_url.contains(".m3u8");
+    let client_range = client_range.as_deref();
+    let can_cache_image = !is_m3u8
+        && !mask_check
+        && !proxy_media
+        && client_range.is_none()
+        && requested_cookie.is_none()
+        && is_likely_image_url(&lower_target_url);
+
+    let mut inflight_tx: Option<broadcast::Sender<Option<CachedImage>>> = None;
+    if can_cache_image {
+        if let Ok(mut guard) = image_cache().lock() {
+            if let Some(cached) = guard.get(&target_url) {
+                return cached_image_response(cached);
+            }
+        }
+        let existing_rx = {
+            if let Ok(mut inflight) = image_inflight().lock() {
+                if let Some(tx) = inflight.get(&target_url) {
+                    Some(tx.subscribe())
+                } else {
+                    let (tx, _) = broadcast::channel(8);
+                    inflight.insert(target_url.clone(), tx.clone());
+                    inflight_tx = Some(tx);
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(mut rx) = existing_rx {
+            if let Ok(Some(cached)) = rx.recv().await {
+                return cached_image_response(cached);
+            }
+            if let Ok(mut guard) = image_cache().lock() {
+                if let Some(cached) = guard.get(&target_url) {
+                    return cached_image_response(cached);
+                }
+            }
+        }
+    }
+
+    let mut referer_candidates: Vec<Option<String>> = Vec::new();
+    let push_candidate = |list: &mut Vec<Option<String>>, candidate: Option<String>| {
+        if !list.contains(&candidate) {
+            list.push(candidate);
+        }
+    };
     if let Some(r) = requested_referer {
         if !r.is_empty() {
-            referer_candidates.push(r.to_string());
+            push_candidate(&mut referer_candidates, Some(r.to_string()));
         }
+    }
+    if let Some(inferred) = infer_host_referer(&target_url) {
+        push_candidate(&mut referer_candidates, Some(inferred.to_string()));
     }
     if let Ok(target_parsed) = Url::parse(&target_url) {
         let origin = format!("{}/", target_parsed.origin().ascii_serialization());
-        if !referer_candidates.contains(&origin) {
-            referer_candidates.push(origin);
-        }
+        push_candidate(&mut referer_candidates, Some(origin));
+    }
+    if can_cache_image {
+        push_candidate(&mut referer_candidates, None);
     }
     if referer_candidates.is_empty() {
-        referer_candidates.push("https://megacloud.blog/".to_string());
+        referer_candidates.push(Some("https://megacloud.blog/".to_string()));
     }
 
-    let is_m3u8 = target_url.contains(".m3u8");
-    let client_range = client_range.as_deref();
     let mut upstream_resp = None;
 
     for referer in &referer_candidates {
-        let timeout_secs = if target_url.contains("hianime.") { 5 } else { 60 };
+        let timeout_secs = if can_cache_image {
+            12
+        } else if target_url.contains("hianime.") {
+            5
+        } else {
+            60
+        };
+        let accept_header = if can_cache_image {
+            HeaderValue::from_static(IMAGE_ACCEPT_HEADER)
+        } else {
+            HeaderValue::from_static("*/*")
+        };
         let mut req = client
             .get(&target_url)
             .timeout(Duration::from_secs(timeout_secs))
             .header(USER_AGENT, HeaderValue::from_static(DEFAULT_USER_AGENT))
-            .header(ACCEPT, HeaderValue::from_static("*/*"))
-            .header(
-                REFERER,
-                HeaderValue::from_str(referer).unwrap_or(HeaderValue::from_static("")),
-            );
+            .header(ACCEPT, accept_header);
+
+        if let Some(ref_str) = referer {
+            if let Ok(val) = HeaderValue::from_str(ref_str) {
+                req = req.header(REFERER, val);
+            }
+        }
 
         if target_url.contains("/api/") || target_url.contains("/ajax/") {
             req = req.header(
@@ -171,6 +403,12 @@ pub async fn proxy_media_request(
     let resp = match upstream_resp {
         Some(r) => r,
         None => {
+            if let Some(tx) = inflight_tx.take() {
+                if let Ok(mut inflight) = image_inflight().lock() {
+                    inflight.remove(&target_url);
+                }
+                let _ = tx.send(None);
+            }
             return MediaProxyResponse::text(
                 StatusCode::BAD_GATEWAY,
                 b"Failed to fetch upstream media stream",
@@ -274,15 +512,7 @@ pub async fn proxy_media_request(
 
     // Only scan/demask disguised MPEG-TS segments when explicitly requested by HLS proxy,
     // never on normal manga/cover images (avoids scanning & cloning multi-MB image buffers).
-    let is_image_ext = lower_url.ends_with(".jpg")
-        || lower_url.ends_with(".jpeg")
-        || lower_url.ends_with(".png")
-        || lower_url.ends_with(".webp")
-        || lower_url.ends_with(".gif")
-        || lower_url.contains(".jpg?")
-        || lower_url.contains(".jpeg?")
-        || lower_url.contains(".png?")
-        || lower_url.contains(".webp?");
+    let is_image_ext = is_likely_image_url(&lower_url);
     let is_plain_image = (content_type.starts_with("image/") || is_image_ext) && !mask_check && !proxy_media;
     let final_bytes = if mask_check || proxy_media {
         demask_mpegts(&bytes).to_vec()
@@ -299,6 +529,10 @@ pub async fn proxy_media_request(
             "image/png".to_string()
         } else if lower_url.contains(".webp") {
             "image/webp".to_string()
+        } else if lower_url.contains(".avif") {
+            "image/avif".to_string()
+        } else if lower_url.contains(".svg") {
+            "image/svg+xml".to_string()
         } else if lower_url.contains(".gif") {
             "image/gif".to_string()
         } else {
@@ -309,6 +543,29 @@ pub async fn proxy_media_request(
     } else {
         "application/octet-stream".to_string()
     };
+
+    if status == StatusCode::OK && is_plain_image && !final_bytes.is_empty() && final_bytes.len() <= MAX_SINGLE_IMAGE_BYTES {
+        let cached = CachedImage {
+            content_type: out_content_type.clone(),
+            body: final_bytes.clone(),
+            inserted_at: Instant::now(),
+            last_used: 0,
+        };
+        if let Ok(mut guard) = image_cache().lock() {
+            guard.insert(target_url.clone(), out_content_type.clone(), final_bytes.clone());
+        }
+        if let Some(tx) = inflight_tx.take() {
+            if let Ok(mut inflight) = image_inflight().lock() {
+                inflight.remove(&target_url);
+            }
+            let _ = tx.send(Some(cached));
+        }
+    } else if let Some(tx) = inflight_tx.take() {
+        if let Ok(mut inflight) = image_inflight().lock() {
+            inflight.remove(&target_url);
+        }
+        let _ = tx.send(None);
+    }
 
     let mut headers = vec![
         ("access-control-allow-origin".to_string(), "*".to_string()),
@@ -323,7 +580,7 @@ pub async fn proxy_media_request(
     if is_plain_image {
         headers.push((
             "cache-control".to_string(),
-            "public, max-age=86400, immutable".to_string(),
+            "public, max-age=604800, immutable".to_string(),
         ));
     }
 
