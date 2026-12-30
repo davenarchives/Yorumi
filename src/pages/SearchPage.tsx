@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, Clock, RotateCw, X } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTitleLanguage } from '../context/TitleLanguageContext';
-import { getAnimeSearchSeed, searchApi, type SearchPreviewItem } from '../features/search/api';
+import { getAnimeSearchSeed, searchApi, type SearchGroupStatus, type SearchPreviewItem } from '../features/search/api';
 import { suggestSearchCorrection } from '../utils/searchIntelligence';
 import { useDebounce } from '../hooks/useDebounce';
 import { isIncognitoMode } from '../utils/appPrefs';
@@ -88,15 +88,30 @@ export default function SearchPage() {
     const inputRef = useRef<HTMLInputElement>(null);
     const rowRefs = useRef<Record<SearchGroup, HTMLDivElement | null>>({ anime: null, manga: null, ln: null });
     const [query, setQuery] = useState(() => params.get('q') || '');
-    const debouncedQuery = useDebounce(query, 140);
-    const [results, setResults] = useState<Record<SearchGroup, SearchPreviewItem[]>>({ anime: [], manga: [], ln: [] });
-    const [userResults, setUserResults] = useState<PublicUserProfile[]>([]);
-    const [loadingState, setLoadingState] = useState<{ anime: boolean; manga: boolean; ln: boolean; users: boolean }>({
-        anime: false,
-        manga: false,
-        ln: false,
-        users: false,
+    const debouncedQuery = useDebounce(query, 280);
+    const [submittedQuery, setSubmittedQuery] = useState<string | null>(null);
+    const effectiveQuery = submittedQuery !== null && submittedQuery === query ? submittedQuery : debouncedQuery;
+    const [remoteState, setRemoteState] = useState<{
+        query: string;
+        results: Record<SearchGroup, SearchPreviewItem[]>;
+        status: Record<SearchGroup, SearchGroupStatus>;
+        loading: { anime: boolean; manga: boolean; ln: boolean; users: boolean };
+        users: PublicUserProfile[];
+    }>({
+        query: '',
+        results: { anime: [], manga: [], ln: [] },
+        status: { anime: 'idle', manga: 'idle', ln: 'idle' },
+        loading: { anime: false, manga: false, ln: false, users: false },
+        users: [],
     });
+    const [retryNonce, setRetryNonce] = useState(0);
+    const lastRetryNonceRef = useRef(0);
+    const searchSeqRef = useRef(0);
+    const setParamsRef = useRef(setParams);
+
+    useEffect(() => {
+        setParamsRef.current = setParams;
+    }, [setParams]);
 
     const [recentSearches, setRecentSearches] = useState<string[]>(readRecentSearches);
     const [showAllRecents, setShowAllRecents] = useState(false);
@@ -159,88 +174,170 @@ export default function SearchPage() {
         setSuggestionPage((prev) => prev + 1);
     };
 
+    // Keep URL ?q= synced in a separate effect so route updates NEVER cancel active searches.
     useEffect(() => {
-        const value = debouncedQuery.trim();
+        const value = effectiveQuery.trim();
+        setParamsRef.current(value ? { q: value } : {}, { replace: true });
+    }, [effectiveQuery]);
+
+    const trimmedQuery = query.trim();
+    const hasQuery = trimmedQuery.length >= 2;
+
+    // 0ms instant preview on every keystroke from exact/prefix cache + local library + curated novels
+    const instantByGroup = useMemo(() => {
+        if (!hasQuery) return null;
+        return {
+            anime: searchApi.getInstantPreview('anime', trimmedQuery, language),
+            manga: searchApi.getInstantPreview('manga', trimmedQuery, language),
+            ln: searchApi.getInstantPreview('ln', trimmedQuery, language),
+        };
+    }, [hasQuery, trimmedQuery, language]);
+
+    const isCurrentRemote = hasQuery && remoteState.query === trimmedQuery;
+
+    const results = useMemo<Record<SearchGroup, SearchPreviewItem[]>>(() => {
+        if (!hasQuery) return { anime: [], manga: [], ln: [] };
+        if (isCurrentRemote) return remoteState.results;
+        return {
+            anime: instantByGroup?.anime.items ?? [],
+            manga: instantByGroup?.manga.items ?? [],
+            ln: instantByGroup?.ln.items ?? [],
+        };
+    }, [hasQuery, isCurrentRemote, remoteState.results, instantByGroup]);
+
+    const groupStatus = useMemo<Record<SearchGroup, SearchGroupStatus>>(() => {
+        if (!hasQuery) return { anime: 'idle', manga: 'idle', ln: 'idle' };
+        if (isCurrentRemote) return remoteState.status;
+        return {
+            anime: (instantByGroup?.anime.items.length ?? 0) > 0 ? 'success' : 'loading',
+            manga: (instantByGroup?.manga.items.length ?? 0) > 0 ? 'success' : 'loading',
+            ln: (instantByGroup?.ln.items.length ?? 0) > 0 ? 'success' : 'loading',
+        };
+    }, [hasQuery, isCurrentRemote, remoteState.status, instantByGroup]);
+
+    const loadingState = useMemo(() => {
+        if (!hasQuery) return { anime: false, manga: false, ln: false, users: false };
+        if (isCurrentRemote) return remoteState.loading;
+        return {
+            anime: (instantByGroup?.anime.items.length ?? 0) === 0,
+            manga: (instantByGroup?.manga.items.length ?? 0) === 0,
+            ln: (instantByGroup?.ln.items.length ?? 0) === 0,
+            users: false,
+        };
+    }, [hasQuery, isCurrentRemote, remoteState.loading, instantByGroup]);
+
+    const userResults = isCurrentRemote ? remoteState.users : [];
+
+    // Debounced (or immediately submitted) unified remote search with AbortController cancellation
+    useEffect(() => {
+        const value = effectiveQuery.trim();
         Object.values(rowRefs.current).forEach((row) => row?.scrollTo({ left: 0 }));
-        setParams(value ? { q: value } : {}, { replace: true });
-        if (value.length < 2) {
-            setResults({ anime: [], manga: [], ln: [] });
-            setUserResults([]);
-            setLoadingState({ anime: false, manga: false, ln: false, users: false });
-            return;
-        }
+        const seq = ++searchSeqRef.current;
+        const controller = new AbortController();
 
-        let current = true;
-        setLoadingState({ anime: true, manga: true, ln: true, users: true });
+        const run = async () => {
+            if (value.length < 2) return;
 
-        // Stream each source independently so fast AniList results appear immediately
-        // instead of waiting on slower NovelBin scraping or Render cold starts.
-        searchApi.getAnimePreview(value, language)
-            .then((anime) => {
-                if (current) setResults((prev) => ({ ...prev, anime }));
-            })
-            .catch(() => {
-                if (current) setResults((prev) => ({ ...prev, anime: [] }));
-            })
-            .finally(() => {
-                if (current) setLoadingState((prev) => ({ ...prev, anime: false }));
+            const forceRefresh = retryNonce !== lastRetryNonceRef.current;
+            lastRetryNonceRef.current = retryNonce;
+            const instant = {
+                anime: searchApi.getInstantPreview('anime', value, language),
+                manga: searchApi.getInstantPreview('manga', value, language),
+                ln: searchApi.getInstantPreview('ln', value, language),
+            };
+
+            // Immediately paint cached & local library matches (<5ms) before network responds
+            setRemoteState({
+                query: value,
+                results: {
+                    anime: instant.anime.items,
+                    manga: instant.manga.items,
+                    ln: instant.ln.items,
+                },
+                status: {
+                    anime: instant.anime.items.length > 0 ? 'success' : 'loading',
+                    manga: instant.manga.items.length > 0 ? 'success' : 'loading',
+                    ln: instant.ln.items.length > 0 ? 'success' : 'loading',
+                },
+                loading: {
+                    anime: instant.anime.items.length === 0,
+                    manga: instant.manga.items.length === 0,
+                    ln: instant.ln.items.length === 0,
+                    users: true,
+                },
+                users: [],
             });
 
-        searchApi.getMangaPreview(value, language)
-            .then((manga) => {
-                if (current) setResults((prev) => ({ ...prev, manga }));
-            })
-            .catch(() => {
-                if (current) setResults((prev) => ({ ...prev, manga: [] }));
-            })
-            .finally(() => {
-                if (current) setLoadingState((prev) => ({ ...prev, manga: false }));
+            void searchApi.searchAllGroupsProgressive(value, language, {
+                limit: 8,
+                forceRefresh,
+                signal: controller.signal,
+                instantByGroup: instant,
+                onGroupUpdate: (group, outcome, done) => {
+                    if (searchSeqRef.current !== seq) return;
+                    setRemoteState((prev) => ({
+                        ...prev,
+                        query: value,
+                        results: { ...prev.results, [group]: outcome.items },
+                        status: { ...prev.status, [group]: outcome.status },
+                        loading: (done || outcome.items.length > 0)
+                            ? { ...prev.loading, [group]: false }
+                            : prev.loading,
+                    }));
+                },
             });
 
-        searchApi.getLNPreview(value, language)
-            .then((ln) => {
-                if (current) setResults((prev) => ({ ...prev, ln }));
-            })
-            .catch(() => {
-                if (current) setResults((prev) => ({ ...prev, ln: [] }));
-            })
-            .finally(() => {
-                if (current) setLoadingState((prev) => ({ ...prev, ln: false }));
-            });
+            Promise.race([
+                userSearchService.searchUsers(value, 12),
+                new Promise<PublicUserProfile[]>((resolve) => window.setTimeout(() => resolve([]), 2200)),
+            ])
+                .then((users) => {
+                    if (searchSeqRef.current !== seq) return;
+                    setRemoteState((prev) => ({ ...prev, users, loading: { ...prev.loading, users: false } }));
+                })
+                .catch(() => {
+                    if (searchSeqRef.current !== seq) return;
+                    setRemoteState((prev) => ({ ...prev, users: [], loading: { ...prev.loading, users: false } }));
+                });
+        };
 
-        Promise.race([
-            userSearchService.searchUsers(value, 12),
-            new Promise<PublicUserProfile[]>((resolve) => window.setTimeout(() => resolve([]), 2500)),
-        ])
-            .then((users) => {
-                if (current) setUserResults(users);
-            })
-            .catch(() => {
-                if (current) setUserResults([]);
-            })
-            .finally(() => {
-                if (current) setLoadingState((prev) => ({ ...prev, users: false }));
-            });
+        void run();
 
-        return () => { current = false; };
-    }, [debouncedQuery, language, setParams]);
+        return () => {
+            controller.abort();
+            if (searchSeqRef.current === seq) {
+                searchSeqRef.current += 1;
+            }
+        };
+    }, [effectiveQuery, language, retryNonce]);
 
     const handleSubmit = (e?: React.FormEvent) => {
         e?.preventDefault();
         const trimmed = query.trim();
         if (!trimmed && displayedSuggestions[0]) {
-            setQuery(displayedSuggestions[0]);
-            saveRecentSearch(displayedSuggestions[0]);
+            const picked = displayedSuggestions[0];
+            setQuery(picked);
+            setSubmittedQuery(picked);
+            saveRecentSearch(picked);
             return;
         }
         if (trimmed.length >= 2) {
             saveRecentSearch(trimmed);
+            setSubmittedQuery(query);
+            if (
+                groupStatus.anime === 'error'
+                || groupStatus.manga === 'error'
+                || groupStatus.ln === 'error'
+            ) {
+                setRetryNonce((n) => n + 1);
+            }
             inputRef.current?.blur();
         }
     };
 
     const pickTerm = (term: string) => {
         setQuery(term);
+        setSubmittedQuery(term);
         saveRecentSearch(term);
     };
 
@@ -274,24 +371,23 @@ export default function SearchPage() {
         }
     };
 
-    const hasQuery = debouncedQuery.trim().length >= 2;
     const visibleRecents = showAllRecents ? recentSearches : recentSearches.slice(0, 6);
 
     const suggestion = useMemo(() => {
-        if (!hasQuery) return null;
+        if (effectiveQuery.trim().length < 2) return null;
         const liveTitles = [
             ...results.anime.map((r) => r.title),
             ...results.manga.map((r) => r.title),
             ...results.ln.map((r) => r.title),
         ];
-        return suggestSearchCorrection(debouncedQuery, liveTitles);
-    }, [debouncedQuery, hasQuery, results]);
+        return suggestSearchCorrection(effectiveQuery, liveTitles);
+    }, [effectiveQuery, results]);
 
     return (
-        <div className="min-h-[100dvh] bg-[#0b0b0d] pb-20 text-white">
+        <div className="min-h-[100dvh] bg-[#0b0b0d] md:pb-20 text-white">
             {/* TikTok-style Sticky Search Header */}
             <header
-                className="sticky top-0 md:top-8 z-30 bg-[#0b0b0d]/95 backdrop-blur-xl"
+                className="sticky top-0 md:top-8 z-30 bg-[#0b0b0d]/95 md:backdrop-blur-xl"
                 style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 10px)' }}
             >
                 <form
@@ -300,7 +396,10 @@ export default function SearchPage() {
                 >
                     <button
                         type="button"
-                        onClick={() => navigate(-1)}
+                        onClick={() => {
+                            if (((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0) navigate(-1);
+                            else navigate('/', { replace: true });
+                        }}
                         className="grid h-9 w-9 shrink-0 place-items-center text-white/90 active:scale-90 transition-transform"
                         aria-label="Go back"
                     >
@@ -430,7 +529,7 @@ export default function SearchPage() {
                             <span>{suggestion.isAlias ? 'Showing results for' : 'Did you mean'}</span>
                             <button
                                 type="button"
-                                onClick={() => setQuery(suggestion.correctedQuery)}
+                                onClick={() => pickTerm(suggestion.correctedQuery)}
                                 className="font-bold text-yorumi-accent hover:underline cursor-pointer"
                             >
                                 {suggestion.correctedQuery}
@@ -499,7 +598,7 @@ export default function SearchPage() {
                 {hasQuery && GROUPS.map((group) => (
                     <section key={group.key} className="mb-8">
                         <button
-                            onClick={() => navigate(`/search/${group.key}?q=${encodeURIComponent(debouncedQuery.trim())}`)}
+                            onClick={() => navigate(`/search/${group.key}?q=${encodeURIComponent(query.trim())}`)}
                             className="flex w-full items-center justify-between px-4 pb-3 text-left"
                         >
                             <div>
@@ -518,20 +617,42 @@ export default function SearchPage() {
                                 ref={(node) => { rowRefs.current[group.key] = node; }}
                                 className="flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 scrollbar-hide"
                             >
-                                {results[group.key].map((item) => (
+                                {results[group.key].map((item, idx) => (
                                     <div key={`${group.key}-${item.id}`} className="w-[140px] shrink-0 snap-start">
                                         {group.key === 'anime' ? (
-                                            <AnimeCard anime={getCardData('anime', item) as Anime} onClick={() => openResult('anime', item)} disableTilt />
+                                            <AnimeCard anime={getCardData('anime', item) as Anime} onClick={() => openResult('anime', item)} disableTilt priority={idx < 4} />
                                         ) : group.key === 'manga' ? (
-                                            <MangaCard manga={getCardData('manga', item) as Manga} onClick={() => openResult('manga', item)} disableTilt />
+                                            <MangaCard manga={getCardData('manga', item) as Manga} onClick={() => openResult('manga', item)} disableTilt priority={idx < 4} />
                                         ) : (
-                                            <LNCard ln={getCardData('ln', item) as LightNovel} onClick={() => openResult('ln', item)} disableTilt />
+                                            <LNCard ln={getCardData('ln', item) as LightNovel} onClick={() => openResult('ln', item)} disableTilt priority={idx < 4} />
                                         )}
                                     </div>
                                 ))}
                             </div>
+                        ) : groupStatus[group.key] === 'offline' ? (
+                            <div className="flex items-center justify-between px-4 py-5 text-sm text-white/55">
+                                <span>Network unavailable. Connect to search remote {group.label.toLowerCase()}.</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setRetryNonce((n) => n + 1)}
+                                    className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-white active:bg-white/20"
+                                >
+                                    Retry
+                                </button>
+                            </div>
+                        ) : groupStatus[group.key] === 'error' ? (
+                            <div className="flex items-center justify-between px-4 py-5 text-sm text-amber-300/85">
+                                <span>Provider temporarily unavailable.</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setRetryNonce((n) => n + 1)}
+                                    className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-white active:bg-white/20"
+                                >
+                                    Retry
+                                </button>
+                            </div>
                         ) : (
-                            <p className="px-4 py-5 text-sm text-white/40">No {group.label.toLowerCase()} results.</p>
+                            <p className="px-4 py-5 text-sm text-white/40">No matching {group.label.toLowerCase()} titles.</p>
                         )}
                     </section>
                 ))}

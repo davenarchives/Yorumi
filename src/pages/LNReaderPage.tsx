@@ -2,8 +2,13 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { lnService } from '../services/lnService';
 import { lnDownloadService } from '../services/lnDownloadService';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { useAppPrefs } from '../utils/appPrefs';
+import { useLNDownloads } from '../hooks/useLNDownloads';
+import { filterLNChaptersForOffline, isPlayableLNDownload } from '../utils/offlineFiltering';
 import type { LNChapterContent, LNReaderSettings, LightNovel, LNChapter } from '../types/ln';
 import { useContinueLNReading } from '../hooks/useContinueLNReading';
+import { findSavedLNPosition } from '../utils/readingPosition';
 import { useTitleLanguage } from '../context/TitleLanguageContext';
 import { getDisplayTitle } from '../utils/titleLanguage';
 import sleepingGif from '../assets/sleeping.gif';
@@ -67,13 +72,64 @@ export default function LNReaderPage() {
         }
     });
 
-    const { saveLNProgress } = useContinueLNReading();
-    const contentRef = useRef<HTMLDivElement>(null);
+    const { continueReadingList: lnContinueList, saveLNProgress } = useContinueLNReading();
+    const isOnline = useOnlineStatus();
+    const { downloadedOnly } = useAppPrefs();
+    const { downloads: lnDownloads } = useLNDownloads();
+    const contentRef = useRef<HTMLElement>(null);
     const dropdownRef = useRef<HTMLDivElement>(null);
+    const lnContinueListRef = useRef(lnContinueList);
+    lnContinueListRef.current = lnContinueList;
+    const isRestoringScrollRef = useRef(false);
+    const latestLNScrollRef = useRef<{ scrollRatio: number; scrollTop: number }>({ scrollRatio: 0, scrollTop: 0 });
+    const lnPersistTimerRef = useRef<number | null>(null);
+    const activeChapterRef = useRef<LNChapterContent | null>(null);
 
     const activeChapter = useMemo(() => {
         return loadedChapters[loadedChapters.length - 1] || null;
     }, [loadedChapters]);
+    activeChapterRef.current = activeChapter;
+
+    const persistLNScrollPosition = useCallback((override?: { scrollRatio: number; scrollTop: number }) => {
+        const ch = activeChapterRef.current;
+        if (!novelId || !ch) return;
+        const pos = override ?? latestLNScrollRef.current;
+        saveLNProgressRef.current({
+            novelId,
+            novelTitle: passedLNRef.current?.title || novelDetailsRef.current?.title || slugTitle || 'Novel',
+            coverImage: passedLNRef.current?.images?.jpg?.large_image_url || novelDetailsRef.current?.cover || '',
+            chapterId: ch.id,
+            chapterNumber: ch.chapterNumber,
+            chapterTitle: ch.title,
+            scrollRatio: Number(pos.scrollRatio.toFixed(4)),
+            scrollTop: Math.round(pos.scrollTop),
+        });
+    }, [novelId, slugTitle]);
+
+    // Flush LN scroll position on backgrounding, pagehide, or unmount
+    useEffect(() => {
+        const flush = () => {
+            if (lnPersistTimerRef.current !== null) {
+                window.clearTimeout(lnPersistTimerRef.current);
+                lnPersistTimerRef.current = null;
+            }
+            if (!isRestoringScrollRef.current) {
+                persistLNScrollPosition();
+            }
+        };
+        const onVisibility = () => {
+            if (document.visibilityState === 'hidden') flush();
+        };
+        document.addEventListener('visibilitychange', onVisibility);
+        window.addEventListener('pagehide', flush);
+        window.addEventListener('beforeunload', flush);
+        return () => {
+            document.removeEventListener('visibilitychange', onVisibility);
+            window.removeEventListener('pagehide', flush);
+            window.removeEventListener('beforeunload', flush);
+            flush();
+        };
+    }, [persistLNScrollPosition]);
 
     const headerChapterTitle = useMemo(() => {
         if (activeChapter?.title) return activeChapter.title;
@@ -150,10 +206,22 @@ export default function LNReaderPage() {
     const saveLNProgressRef = useRef(saveLNProgress);
     saveLNProgressRef.current = saveLNProgress;
 
-    // Load novel chapters for the dropdown menu
+    // Load novel chapters for the dropdown menu (strictly downloaded-only when offline)
     useEffect(() => {
         if (!novelId) return;
         let mounted = true;
+
+        if (!isOnline || downloadedOnly) {
+            const normTitle = String(passedLN?.title || slugTitle || '').toLowerCase().trim();
+            const matching = lnDownloads.filter((d) =>
+                isPlayableLNDownload(d) && (
+                    String(d.novelId) === String(novelId)
+                    || (normTitle && d.novelTitle.toLowerCase().trim() === normTitle)
+                )
+            );
+            setNovelChapters(filterLNChaptersForOffline([], matching));
+            return;
+        }
 
         const loadDetails = async () => {
             try {
@@ -180,20 +248,52 @@ export default function LNReaderPage() {
         return () => {
             mounted = false;
         };
-    }, [novelId, passedLN?.title, passedLN?.scraper_id, slugTitle, chapterId]);
+    }, [novelId, passedLN?.title, passedLN?.scraper_id, slugTitle, chapterId, isOnline, downloadedOnly, lnDownloads]);
 
     // Initial load when chapterId changes
     useEffect(() => {
         if (!chapterId) return;
+        if (lnPersistTimerRef.current !== null) {
+            window.clearTimeout(lnPersistTimerRef.current);
+            lnPersistTimerRef.current = null;
+        }
         let mounted = true;
         setLoading(true);
         setError(null);
         setLoadedChapters([]);
 
-        if (contentRef.current) {
+        const savedPos = findSavedLNPosition(lnContinueListRef.current, novelId, chapterId);
+        isRestoringScrollRef.current = Boolean(savedPos);
+        latestLNScrollRef.current = savedPos || { scrollRatio: 0, scrollTop: 0 };
+
+        if (!savedPos && contentRef.current) {
             contentRef.current.scrollTop = 0;
         }
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+
+        const restoreScrollIfNeeded = () => {
+            if (!savedPos) {
+                isRestoringScrollRef.current = false;
+                return;
+            }
+            const apply = () => {
+                const el = contentRef.current;
+                if (!el) return;
+                const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+                if (maxScroll > 0) {
+                    const target = savedPos.scrollRatio > 0
+                        ? Math.round(maxScroll * savedPos.scrollRatio)
+                        : Math.min(maxScroll, savedPos.scrollTop);
+                    el.scrollTop = target;
+                }
+            };
+            window.requestAnimationFrame(() => {
+                apply();
+                window.setTimeout(() => {
+                    apply();
+                    isRestoringScrollRef.current = false;
+                }, 160);
+            });
+        };
 
         const loadContent = async () => {
             try {
@@ -218,8 +318,11 @@ export default function LNReaderPage() {
                             chapterId: data.id,
                             chapterNumber: data.chapterNumber,
                             chapterTitle: data.title,
+                            scrollRatio: savedPos?.scrollRatio ?? 0,
+                            scrollTop: savedPos?.scrollTop ?? 0,
                         });
                         setLoading(false);
+                        restoreScrollIfNeeded();
                         return;
                     }
                 }
@@ -240,9 +343,13 @@ export default function LNReaderPage() {
                                 chapterId: data.id,
                                 chapterNumber: data.chapterNumber,
                                 chapterTitle: data.title,
+                                scrollRatio: savedPos?.scrollRatio ?? 0,
+                                scrollTop: savedPos?.scrollTop ?? 0,
                             });
                         }
+                        restoreScrollIfNeeded();
                     } else {
+                        isRestoringScrollRef.current = false;
                         setError('Failed to load chapter text from source.');
                     }
                     setLoading(false);
@@ -339,6 +446,17 @@ export default function LNReaderPage() {
         setIsHeaderVisible(false);
         setShowChaptersDropdown(false);
         const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+        if (!isRestoringScrollRef.current && scrollHeight > clientHeight) {
+            const maxScroll = Math.max(1, scrollHeight - clientHeight);
+            const scrollRatio = Math.max(0, Math.min(1, scrollTop / maxScroll));
+            latestLNScrollRef.current = { scrollRatio, scrollTop };
+            if (lnPersistTimerRef.current === null) {
+                lnPersistTimerRef.current = window.setTimeout(() => {
+                    lnPersistTimerRef.current = null;
+                    persistLNScrollPosition();
+                }, 600);
+            }
+        }
         if (scrollHeight - (scrollTop + clientHeight) < 600) {
             loadNextChapter();
         }
@@ -502,7 +620,7 @@ export default function LNReaderPage() {
             </header>
 
                 {/* Main Content Scrollable Area */}
-                <main onClick={handleContentClick} onScroll={handleScroll} className="flex-1 overflow-y-auto pt-24 pb-28 px-6 custom-scrollbar cursor-pointer flex flex-col">
+                <main ref={contentRef} onClick={handleContentClick} onScroll={handleScroll} className="flex-1 overflow-y-auto pt-24 pb-28 px-6 custom-scrollbar cursor-pointer flex flex-col">
                     <div className={`mx-auto w-full ${getMaxWidthClass()} my-auto`}>
                         {loading ? (
                             <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4 py-20 text-center">
@@ -522,7 +640,7 @@ export default function LNReaderPage() {
                         ) : loadedChapters.length > 0 ? (
                             <div className="space-y-12">
                                 {loadedChapters.map((ch, idx) => (
-                                    <article key={ch.id} ref={idx === 0 ? contentRef : undefined} className="space-y-6">
+                                    <article key={ch.id} className="space-y-6">
                                         {idx > 0 && (
                                             <div className="my-16 h-px bg-white/10 w-full" />
                                         )}

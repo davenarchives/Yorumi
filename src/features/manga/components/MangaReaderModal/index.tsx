@@ -1,16 +1,20 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useContinueReading } from '../../../../hooks/useContinueReading';
 import type { Manga, MangaChapter, MangaPage } from '../../../../types/manga';
 import ReaderHeader from './ReaderHeader';
 import ReaderFooter from './ReaderFooter';
-import PageViewer, { type MangaReadingMode } from './PageViewer';
+import PageViewer, { type MangaReadingMode, type PagePositionReport, type PageRestoreTarget } from './PageViewer';
 import MangaInfoSidebar from './MangaInfoSidebar';
+import ImageActionSheet from './ImageActionSheet';
+import { clearMangaImagePrefetchCache } from '../../../../platform/mangaImageSaver';
 import { useTitleLanguage } from '../../../../context/TitleLanguageContext';
 import { getDisplayTitle } from '../../../../utils/titleLanguage';
 import discordRPCService from '../../../../services/discordRPCService';
 import { isNativeMobile } from '../../../../platform/runtime';
 import { enterImmersiveMode, exitImmersiveMode } from '../../../../platform/immersiveMode';
+import { storage } from '../../../../utils/storage';
+import { extractChapterNumberToken, findSavedMangaPosition } from '../../../../utils/readingPosition';
 
 const READING_MODE_KEY = 'yorumi_manga_reading_mode_v1';
 const READING_MODE_OPTIONS: Array<{ id: MangaReadingMode; label: string }> = [
@@ -85,6 +89,18 @@ export default function MangaReaderModal({
     const [readingMode, setReadingMode] = useState<MangaReadingMode>(readSavedReadingMode);
     const [pageIndex, setPageIndex] = useState(0);
     const [isHeaderVisible, setIsHeaderVisible] = useState(false);
+    const [longPressedPage, setLongPressedPage] = useState<{ imageUrl: string; pageLabel: string } | null>(null);
+    const [imageToast, setImageToast] = useState<{ message: string; isError?: boolean } | null>(null);
+    const toastTimerRef = useRef<number | null>(null);
+
+    const showImageToast = useCallback((message: string, isError?: boolean) => {
+        setImageToast({ message, isError });
+        if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = window.setTimeout(() => {
+            toastTimerRef.current = null;
+            setImageToast(null);
+        }, 2800);
+    }, []);
 
     const handleSelectReadingMode = (mode: MangaReadingMode) => {
         setReadingMode(mode);
@@ -109,20 +125,47 @@ export default function MangaReaderModal({
     const readerRootRef = useRef<HTMLDivElement>(null);
     const fullscreenAttemptedRef = useRef(false);
     const { saveProgress } = useContinueReading();
+    const [restoreTarget, setRestoreTarget] = useState<PageRestoreTarget | null>(null);
+    const isRestoringRef = useRef(false);
+    const latestPositionRef = useRef<PagePositionReport>({ pageIndex: 0, totalPages: 0, scrollRatio: 0 });
+    const persistTimerRef = useRef<number | null>(null);
+    const silentChapterUrlRef = useRef<string | null>(null);
+    const currentChapterRef = useRef(currentChapter);
+    currentChapterRef.current = currentChapter;
+    const mangaRef = useRef(manga);
+    mangaRef.current = manga;
+    const readingModeRef = useRef(readingMode);
+    readingModeRef.current = readingMode;
+    const saveProgressRef = useRef(saveProgress);
+    saveProgressRef.current = saveProgress;
 
-    // Discord Rich Presence update for Manga Reading
+    const persistCurrentPosition = useCallback((override?: PagePositionReport) => {
+        const ch = currentChapterRef.current;
+        const m = mangaRef.current;
+        if (!ch || !m || !m.title || m.title === 'Unknown Title') return;
+        const pos = override ?? latestPositionRef.current;
+        const chapterNum = extractChapterNumberToken(ch.title || ch.id) || '1';
+        void saveProgressRef.current(
+            m,
+            { id: ch.id, chapter: chapterNum, title: ch.title },
+            {
+                pageIndex: pos.pageIndex,
+                totalPages: pos.totalPages || undefined,
+                scrollRatio: pos.scrollRatio,
+                readingMode: readingModeRef.current,
+            },
+        );
+    }, []);
+
+    // Discord Rich Presence update for Manga Reading (scoped to chapter changes to avoid per-page IPC spikes)
     useEffect(() => {
         if (isOpen && manga) {
             const title = getDisplayTitle(manga as unknown as Record<string, unknown>, language) || 'Manga';
             const chapterLabel = currentChapter ? (currentChapter.title || `Chapter ${currentChapter.id}`) : 'Reading';
-            const coverImage = manga?.images?.jpg?.large_image_url
-                || manga?.images?.jpg?.image_url
-                || (manga as any)?.cover
-                || (manga as any)?.image;
             discordRPCService.setReadingManga(
                 title,
                 chapterLabel,
-                pages.length > 0 ? pageIndex + 1 : undefined,
+                undefined,
                 pages.length > 0 ? pages.length : undefined
             );
         }
@@ -131,25 +174,114 @@ export default function MangaReaderModal({
                 discordRPCService.setBrowsing('Manga');
             }
         };
-    }, [isOpen, manga, currentChapter, pages.length, pageIndex, language]);
+    }, [isOpen, manga, currentChapter, pages.length, language]);
 
-    // Save progress on chapter change
+    // On chapter change: look up saved position BEFORE saving so initial render NEVER overwrites saved progress with page 1.
     useEffect(() => {
-        if (currentChapter && manga && manga.title && manga.title !== 'Unknown Title') {
-            const match = currentChapter.title.match(/Chapter\s+(\d+[.]?\d*)/i);
-            const chapterNum = match ? match[1] : '1';
-            saveProgress(manga, {
-                id: currentChapter.id,
-                chapter: chapterNum,
-                title: currentChapter.title
-            });
+        if (persistTimerRef.current !== null) {
+            window.clearTimeout(persistTimerRef.current);
+            persistTimerRef.current = null;
         }
-    }, [currentChapter, manga, saveProgress]);
+        if (!currentChapter || !manga || !manga.title || manga.title === 'Unknown Title') return;
+        const chapterNum = extractChapterNumberToken(currentChapter.title || currentChapter.id) || '1';
 
-    // Reset page index on chapter change
+        // Seamless longstrip scroll into an adjacent chapter: do NOT jump/restore scroll position.
+        if (silentChapterUrlRef.current && silentChapterUrlRef.current === currentChapter.url) {
+            silentChapterUrlRef.current = null;
+            isRestoringRef.current = false;
+            setRestoreTarget(null);
+            void saveProgressRef.current(
+                manga,
+                { id: currentChapter.id, chapter: chapterNum, title: currentChapter.title },
+                {
+                    pageIndex: latestPositionRef.current.pageIndex,
+                    totalPages: latestPositionRef.current.totalPages || undefined,
+                    scrollRatio: latestPositionRef.current.scrollRatio,
+                    readingMode: readingModeRef.current,
+                },
+            );
+            return;
+        }
+
+        const saved = findSavedMangaPosition(storage.getContinueReading(), manga, currentChapter);
+
+        if (saved) {
+            isRestoringRef.current = true;
+            latestPositionRef.current = {
+                pageIndex: saved.pageIndex,
+                totalPages: saved.totalPages,
+                scrollRatio: saved.scrollRatio,
+            };
+            setPageIndex(saved.pageIndex);
+            setRestoreTarget({
+                chapterUrl: currentChapter.url,
+                pageIndex: saved.pageIndex,
+                scrollRatio: saved.scrollRatio,
+                nonce: Date.now(),
+            });
+            // Touch timestamp while preserving saved page/scroll
+            void saveProgressRef.current(
+                manga,
+                { id: currentChapter.id, chapter: chapterNum, title: currentChapter.title },
+                {
+                    pageIndex: saved.pageIndex,
+                    totalPages: saved.totalPages || undefined,
+                    scrollRatio: saved.scrollRatio,
+                    readingMode: readingModeRef.current,
+                },
+            );
+        } else {
+            isRestoringRef.current = false;
+            latestPositionRef.current = { pageIndex: 0, totalPages: 0, scrollRatio: 0 };
+            setPageIndex(0);
+            setRestoreTarget(null);
+            void saveProgressRef.current(
+                manga,
+                { id: currentChapter.id, chapter: chapterNum, title: currentChapter.title },
+                {
+                    pageIndex: 0,
+                    scrollRatio: 0,
+                    readingMode: readingModeRef.current,
+                },
+            );
+        }
+    }, [currentChapter?.url, currentChapter?.id, manga?.id, manga?.mal_id, manga?.title]);
+
+    const handlePositionChange = useCallback((pos: PagePositionReport) => {
+        if (isRestoringRef.current) return;
+        latestPositionRef.current = pos;
+        if (persistTimerRef.current !== null) return;
+        persistTimerRef.current = window.setTimeout(() => {
+            persistTimerRef.current = null;
+            persistCurrentPosition();
+        }, 600);
+    }, [persistCurrentPosition]);
+
+    // Flush reading position reliably on app background, tab hide, close, or unmount
     useEffect(() => {
-        setPageIndex(0);
-    }, [currentChapter?.url]);
+        if (!isOpen) return;
+        const flush = () => {
+            if (persistTimerRef.current !== null) {
+                window.clearTimeout(persistTimerRef.current);
+                persistTimerRef.current = null;
+            }
+            if (!isRestoringRef.current) {
+                persistCurrentPosition();
+            }
+        };
+        const onVisibility = () => {
+            if (document.visibilityState === 'hidden') flush();
+        };
+        document.addEventListener('visibilitychange', onVisibility);
+        window.addEventListener('pagehide', flush);
+        window.addEventListener('beforeunload', flush);
+        return () => {
+            document.removeEventListener('visibilitychange', onVisibility);
+            window.removeEventListener('pagehide', flush);
+            window.removeEventListener('beforeunload', flush);
+            flush();
+        };
+    }, [isOpen, persistCurrentPosition]);
 
     // Preload adjacent pages in paged modes
     useEffect(() => {
@@ -187,6 +319,11 @@ export default function MangaReaderModal({
         const fullscreenRoot = readerRootRef.current;
 
         return () => {
+            if (toastTimerRef.current !== null) {
+                window.clearTimeout(toastTimerRef.current);
+                toastTimerRef.current = null;
+            }
+            clearMangaImagePrefetchCache();
             if (document.fullscreenElement === fullscreenRoot) {
                 document.exitFullscreen().catch(() => undefined);
             }
@@ -371,12 +508,38 @@ export default function MangaReaderModal({
                         pageIndex={pageIndex}
                         isLoading={pagesLoading}
                         isHeaderVisible={isHeaderVisible}
+                        restoreTarget={restoreTarget}
+                        onRestoreComplete={() => {
+                            isRestoringRef.current = false;
+                            setRestoreTarget(null);
+                        }}
+                        onPositionChange={handlePositionChange}
                         onScroll={handleScroll}
                         onContentClick={handleContentClick}
                         onLoadChapter={onLoadChapter}
-                        onActiveChapterChange={onActiveChapterChange}
+                        onActiveChapterChange={(chapter) => {
+                            silentChapterUrlRef.current = chapter.url;
+                            onActiveChapterChange?.(chapter);
+                        }}
                         onFetchChapterPages={onFetchChapterPages}
-                        onPageChange={setPageIndex}
+                        onPageChange={(nextIdx) => {
+                            setPageIndex((prev) => (prev === nextIdx ? prev : nextIdx));
+                            if (!isRestoringRef.current) {
+                                handlePositionChange({
+                                    pageIndex: nextIdx,
+                                    totalPages: pages.length,
+                                    scrollRatio: readingMode.startsWith('paged') ? 0 : latestPositionRef.current.scrollRatio,
+                                });
+                            }
+                        }}
+                        onPageLongPress={(page) => {
+                            const seriesTitle = getDisplayTitle(manga as unknown as Record<string, unknown>, language) || 'Manga';
+                            const chLabel = currentChapter?.title || 'Chapter';
+                            setLongPressedPage({
+                                imageUrl: page.imageUrl,
+                                pageLabel: `${seriesTitle} - ${chLabel} - Page ${page.pageNumber}`,
+                            });
+                        }}
                     />
 
                     {/* Manga Info Sidebar */}
@@ -399,6 +562,33 @@ export default function MangaReaderModal({
                     onLoadChapter={onLoadChapter}
                     onToggleChapters={() => setShowChapters(!showChapters)}
                 />
+
+                {longPressedPage && (
+                    <ImageActionSheet
+                        imageUrl={longPressedPage.imageUrl}
+                        pageLabel={longPressedPage.pageLabel}
+                        onClose={() => setLongPressedPage(null)}
+                        onNotice={showImageToast}
+                    />
+                )}
+
+                {imageToast && (
+                    <div
+                        className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-[2147483640] inline-flex items-center gap-2.5 rounded-2xl border px-4 py-2.5 text-[13.5px] font-semibold shadow-2xl backdrop-blur-md whitespace-nowrap ${
+                            imageToast.isError
+                                ? 'border-red-500/30 bg-red-950/95 text-red-200'
+                                : 'border-white/10 bg-[#1c1d22]/95 text-white'
+                        }`}
+                        style={{ bottom: 'calc(4.5rem + env(safe-area-inset-bottom, 0px))' }}
+                    >
+                        <img
+                            src="/yorumi-icon.png"
+                            alt=""
+                            className="h-5 w-5 rounded-md object-contain shrink-0"
+                        />
+                        <span>{imageToast.message}</span>
+                    </div>
+                )}
             </div>
         </div>
     );

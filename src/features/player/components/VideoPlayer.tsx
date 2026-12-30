@@ -17,6 +17,7 @@ const NATIVE_LOAD_TIMEOUT_MS = 25_000;
 const MEDIA_STALL_TIMEOUT_MS = 25_000;
 const PLAYBACK_START_WATCHDOG_MS = 30_000;
 const HAVE_FUTURE_DATA = 3;
+const EMPTY_SUBTITLE_TRACKS: SubtitleTrack[] = [];
 const isNativeMobile = getRuntimePlatform() === 'android' || getRuntimePlatform() === 'ios';
 const LATIN_LANGUAGE_WORDS: Record<string, string[]> = {
     en: ['the', 'you', 'and', 'that', 'this', 'what', 'are', 'have', 'not', 'with', 'your', 'for', 'but', 'was', 'will'],
@@ -76,8 +77,27 @@ const detectSubtitleLanguage = (text: string, url: string): string | null => {
 };
 
 class CustomHlsLoader extends (Hls.DefaultConfig.loader as any) {
+    private abortController: AbortController | null = null;
+
     constructor(config: any) {
         super(config);
+    }
+
+    abort() {
+        if (this.abortController) {
+            this.abortController.abort();
+            this.abortController = null;
+            return;
+        }
+        super.abort?.();
+    }
+
+    destroy() {
+        if (this.abortController) {
+            this.abortController.abort();
+            this.abortController = null;
+        }
+        super.destroy?.();
     }
 
     load(context: any, config: any, callbacks: any) {
@@ -96,7 +116,9 @@ class CustomHlsLoader extends (Hls.DefaultConfig.loader as any) {
             if (!targetUrl.startsWith('blob:') && hasValidByteRange) {
                 headers.set('Range', `bytes=${context.rangeStart}-${context.rangeEnd - 1}`);
             }
-            fetch(targetUrl, { headers })
+            const controller = new AbortController();
+            this.abortController = controller;
+            fetch(targetUrl, { headers, signal: controller.signal })
                 .then(async (res) => {
                     if (!res.ok) {
                         throw new Error(`Failed to fetch media: ${res.status}`);
@@ -153,6 +175,25 @@ class CustomHlsLoader extends (Hls.DefaultConfig.loader as any) {
                     }
                 })
                 .catch((err) => {
+                    if (controller.signal.aborted) {
+                        const now = performance.now();
+                        callbacks.onAbort?.(
+                            {
+                                loading: { start: startTime, first: now, end: now },
+                                parsing: { start: now, end: now },
+                                buffering: { start: now, first: now, end: now },
+                                loaded: 0,
+                                total: 0,
+                                chunkCount: 0,
+                                bwEstimate: 0,
+                                retry: 0,
+                                aborted: true,
+                            },
+                            context,
+                            null
+                        );
+                        return;
+                    }
                     const now = performance.now();
                     const stats = {
                         loading: { start: startTime, first: now, end: now },
@@ -824,6 +865,17 @@ export default function VideoPlayer(props: VideoPlayerProps) {
         };
     }, [episodeSession, isHls, resolvedStreamUrl, shouldUseNativeVideo]);
 
+    const autoNextTimeoutRef = useRef<number | null>(null);
+
+    useEffect(() => {
+        return () => {
+            if (autoNextTimeoutRef.current !== null) {
+                window.clearTimeout(autoNextTimeoutRef.current);
+                autoNextTimeoutRef.current = null;
+            }
+        };
+    }, [episodeSession, resolvedStreamUrl]);
+
     const handleNativeEnded = useCallback((event: SyntheticEvent<HTMLVideoElement>) => {
         const video = event.currentTarget;
         if (Number.isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration - 5) {
@@ -842,7 +894,11 @@ export default function VideoPlayer(props: VideoPlayerProps) {
         if (autoNextTriggerKeyRef.current === triggerKey) return;
         autoNextTriggerKeyRef.current = triggerKey;
 
-        window.setTimeout(() => {
+        if (autoNextTimeoutRef.current !== null) {
+            window.clearTimeout(autoNextTimeoutRef.current);
+        }
+        autoNextTimeoutRef.current = window.setTimeout(() => {
+            autoNextTimeoutRef.current = null;
             onNextEpisode();
         }, 650);
     }, [autoNextEnabled, episodeSession, hasNextEpisode, onNextEpisode, resolvedStreamUrl]);
@@ -1010,7 +1066,7 @@ export default function VideoPlayer(props: VideoPlayerProps) {
                                     episodeNumber={props.episodeNumber}
                                     episodeTitle={props.episodeTitle}
                                     hasSubtitles={selectedAudio !== 'dub' && subtitleTracks.length > 0}
-                                    subtitleTracks={selectedAudio === 'dub' ? [] : subtitleTracks}
+                                    subtitleTracks={selectedAudio === 'dub' ? EMPTY_SUBTITLE_TRACKS : subtitleTracks}
                                     pageLayout={props.mobilePageLayout}
                                     onClose={props.onClose}
                                     onShowEpisodes={props.onShowEpisodes}

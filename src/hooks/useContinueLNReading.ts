@@ -11,6 +11,8 @@ export interface LNReadingProgress {
     chapterId: string;
     chapterNumber: number;
     chapterTitle: string;
+    scrollRatio?: number;
+    scrollTop?: number;
     updatedAt: string;
 }
 

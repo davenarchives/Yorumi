@@ -8,6 +8,8 @@ interface ImmersiveModePlugin {
     enterLandscape(): Promise<void>;
     exitLandscape(): Promise<void>;
     setPictureInPictureEnabled(options: { enabled: boolean }): Promise<void>;
+    updatePictureInPictureState?(options: { playing: boolean; width?: number; height?: number }): Promise<void>;
+    enterPictureInPicture?(options: { playing?: boolean; width?: number; height?: number }): Promise<void>;
 }
 
 // Injected by the Tauri Android MainActivity (real OS-level orientation control).
@@ -56,4 +58,31 @@ export const setSystemPictureInPictureEnabled = async (enabled: boolean) => {
     const bridge = getTauriBridge();
     if (bridge) return;
     await ImmersiveMode.setPictureInPictureEnabled({ enabled });
+};
+
+export const updateSystemPictureInPictureState = async (options: {
+    playing: boolean;
+    width?: number;
+    height?: number;
+}) => {
+    if (!tauriAndroid()) return;
+    try {
+        await ImmersiveMode.updatePictureInPictureState?.(options);
+    } catch {
+        // Best-effort PiP metadata sync
+    }
+};
+
+export const enterSystemPictureInPicture = async (options: {
+    playing?: boolean;
+    width?: number;
+    height?: number;
+} = {}): Promise<boolean> => {
+    if (!tauriAndroid()) return false;
+    try {
+        await ImmersiveMode.enterPictureInPicture?.(options);
+        return true;
+    } catch {
+        return false;
+    }
 };

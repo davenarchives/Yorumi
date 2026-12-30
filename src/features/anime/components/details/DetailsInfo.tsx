@@ -339,6 +339,9 @@ export default function DetailsInfo({
                             key={anime.id || anime.mal_id || posterUrl}
                             src={posterUrl}
                             alt={displayTitle}
+                            loading="eager"
+                            fetchPriority="high"
+                            decoding="async"
                             className="absolute inset-0 h-full w-full object-cover"
                             onError={(e) => handleImageError(e, displayTitle)}
                         />
@@ -608,7 +611,7 @@ export default function DetailsInfo({
                                 animeList={similarAnime}
                                 columns={4}
                                 onAnimeClick={(item) => {
-                                    if (item.id) navigate(`/anime/details/al-${item.id}`);
+                                    if (item.id) navigate(`/anime/details/al-${item.id}`, { state: { anime: item } });
                                 }}
                             />
                         ) : (

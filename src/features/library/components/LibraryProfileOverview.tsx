@@ -318,7 +318,7 @@ export default function LibraryProfileOverview({
     useEffect(() => {
         if (!bannerSource?.animeLookup) return;
         let cancelled = false;
-        void tmdbService.getBackdropForAnime(bannerSource.animeLookup, 'original').then((backdrop) => {
+        void tmdbService.getBackdropForAnime(bannerSource.animeLookup, 'w1280').then((backdrop) => {
             if (!cancelled && backdrop) {
                 setResolvedTmdbBackdrop({ key: bannerSource.key, url: backdrop });
             }
@@ -329,7 +329,7 @@ export default function LibraryProfileOverview({
     }, [bannerSource]);
 
     const cachedOriginal = bannerSource?.animeLookup
-        ? tmdbService.getCachedBackdropForAnime(bannerSource.animeLookup, 'original')
+        ? tmdbService.getCachedBackdropForAnime(bannerSource.animeLookup, 'w1280')
         : null;
     const cachedPreview = bannerSource?.animeLookup
         ? tmdbService.getCachedBackdropForAnime(bannerSource.animeLookup, 'w780')
@@ -344,38 +344,51 @@ export default function LibraryProfileOverview({
 
     const [offlineImageMap, setOfflineImageMap] = useState<Record<string, string>>({});
 
+    const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+
     useEffect(() => {
         const urls = [networkPrimaryBackdrop, networkPreviewBackdrop, networkMobilePoster].filter((u): u is string => Boolean(u));
         if (urls.length === 0) return;
         let cancelled = false;
-        void Promise.all(
-            urls.map(async (url) => {
-                const cached = await getCachedImage(url);
-                if (cached) return [url, cached] as const;
-                if (typeof navigator !== 'undefined' && navigator.onLine) {
-                    const fetched = await cacheImage(url);
-                    if (fetched && fetched !== url) return [url, fetched] as const;
+
+        if (!isOnlineNow) {
+            void Promise.all(
+                urls.map(async (url) => {
+                    const cached = await getCachedImage(url);
+                    return cached ? ([url, cached] as const) : null;
+                })
+            ).then((entries) => {
+                if (cancelled) return;
+                const updates: Record<string, string> = {};
+                for (const entry of entries) {
+                    if (entry) updates[entry[0]] = entry[1];
                 }
-                return null;
-            })
-        ).then((entries) => {
-            if (cancelled) return;
-            const updates: Record<string, string> = {};
-            for (const entry of entries) {
-                if (entry) updates[entry[0]] = entry[1];
+                if (Object.keys(updates).length > 0) {
+                    setOfflineImageMap((prev) => ({ ...prev, ...updates }));
+                }
+            });
+            return () => {
+                cancelled = true;
+            };
+        }
+
+        // Warm CacheStorage in background without swapping live HTTPS banners to blob: URLs
+        const timer = window.setTimeout(() => {
+            if (!cancelled) {
+                urls.forEach((url) => {
+                    void cacheImage(url).catch(() => undefined);
+                });
             }
-            if (Object.keys(updates).length > 0) {
-                setOfflineImageMap((prev) => ({ ...prev, ...updates }));
-            }
-        });
+        }, 1200);
         return () => {
             cancelled = true;
+            window.clearTimeout(timer);
         };
-    }, [networkMobilePoster, networkPreviewBackdrop, networkPrimaryBackdrop]);
+    }, [isOnlineNow, networkMobilePoster, networkPreviewBackdrop, networkPrimaryBackdrop]);
 
-    const primaryBackdrop = (networkPrimaryBackdrop && offlineImageMap[networkPrimaryBackdrop]) || networkPrimaryBackdrop;
-    const previewBackdrop = (networkPreviewBackdrop && offlineImageMap[networkPreviewBackdrop]) || networkPreviewBackdrop;
-    const mobilePoster = (networkMobilePoster && offlineImageMap[networkMobilePoster]) || networkMobilePoster;
+    const primaryBackdrop = (!isOnlineNow && networkPrimaryBackdrop && offlineImageMap[networkPrimaryBackdrop]) || networkPrimaryBackdrop;
+    const previewBackdrop = (!isOnlineNow && networkPreviewBackdrop && offlineImageMap[networkPreviewBackdrop]) || networkPreviewBackdrop;
+    const mobilePoster = (!isOnlineNow && networkMobilePoster && offlineImageMap[networkMobilePoster]) || networkMobilePoster;
 
     // Summary counts & joined date (watched anime, read manga, read LN)
     const { watchedAnimeCount, readMangaCount, readLNCount, watchlistCount, joinedLabel } = useMemo(() => {

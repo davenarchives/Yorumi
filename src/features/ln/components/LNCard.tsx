@@ -14,9 +14,10 @@ interface LNCardProps {
     showRanking?: boolean;
     onClick: (ln: LightNovel) => void;
     disableTilt?: boolean;
+    priority?: boolean;
 }
 
-export default function LNCard({ ln, rank, showRanking = false, onClick, disableTilt = false }: LNCardProps) {
+function LNCard({ ln, rank, showRanking = false, onClick, disableTilt = false, priority = false }: LNCardProps) {
     const { language } = useTitleLanguage();
     const { isInLNReadList, toggleLNReadList } = useLNReadList();
     const cardRef = useRef<HTMLDivElement>(null);
@@ -93,8 +94,10 @@ export default function LNCard({ ln, rank, showRanking = false, onClick, disable
                     image={banner}
                     poster={cover}
                     badge={chapterBadge(ln.chapters, ln.status)}
+                    priority={priority}
                     rank={showRanking ? rank : undefined}
                     inList={inList}
+                    theme="ln"
                     onToggleList={handleToggleList}
                 />
             </div>
@@ -109,3 +112,5 @@ export default function LNCard({ ln, rank, showRanking = false, onClick, disable
         </m.div>
     );
 }
+
+export default React.memo(LNCard);

@@ -7,7 +7,7 @@ import axios from 'axios';
 import { API_BASE, USES_LOCAL_SOURCES } from '../config/api';
 import { getDisplayImageUrl } from '../utils/image';
 import { mangaKatanaSource } from '../platform/sources/mangakatana';
-import { isTauri } from '../platform/runtime';
+import { isNativeMobile, isTauri } from '../platform/runtime';
 import { createLocalMediaProxyUrl } from '../platform/localMediaProxy';
 import { setLocalStorageWithCleanup } from '../utils/localStorageQuota';
 import {
@@ -696,26 +696,44 @@ export const mangaService = {
         });
     },
 
-    // Search manga via AniList
+    // Search manga via AniList (cached + deduplicated)
     async searchManga(query: string, page: number = 1, limit: number = 18) {
-        if (USES_LOCAL_SOURCES) {
-            return mapAniListPage(await getLocalAniListMangaPage({
-                page,
-                perPage: limit,
-                search: query,
-                sort: ['SEARCH_MATCH', 'POPULARITY_DESC'],
-            }));
-        }
-        const res = await fetch(`${API_BASE}/anilist/search/manga?q=${encodeURIComponent(query)}&page=${page}&limit=${limit}`);
-        const data = await res.json();
-        return {
-            data: data.media?.map(mapAnilistToManga) || [],
-            pagination: {
-                last_visible_page: data.pageInfo?.lastPage || 1,
-                current_page: data.pageInfo?.currentPage || 1,
-                has_next_page: data.pageInfo?.hasNextPage || false
+        const normalized = query.trim().toLowerCase();
+        const cacheKey = `manga-anilist-search:v2:${normalized}:${page}:${limit}`;
+        const cached = getCached(cacheKey, 3 * 60 * 1000);
+        if (cached) return cached;
+        const existing = inFlightRequests.get(cacheKey);
+        if (existing) return existing;
+
+        const request = (async () => {
+            const result = USES_LOCAL_SOURCES
+                ? mapAniListPage(await getLocalAniListMangaPage({
+                    page,
+                    perPage: limit,
+                    search: query,
+                    sort: ['SEARCH_MATCH', 'POPULARITY_DESC'],
+                }))
+                : await fetch(`${API_BASE}/anilist/search/manga?q=${encodeURIComponent(query)}&page=${page}&limit=${limit}`)
+                    .then(async (res) => {
+                        if (!res.ok) throw new Error(`Manga search failed with status ${res.status}`);
+                        const data = await res.json();
+                        return {
+                            data: data.media?.map(mapAnilistToManga) || [],
+                            pagination: {
+                                last_visible_page: data.pageInfo?.lastPage || 1,
+                                current_page: data.pageInfo?.currentPage || 1,
+                                has_next_page: data.pageInfo?.hasNextPage || false,
+                            },
+                        };
+                    });
+            if (result.data.length > 0) {
+                setCached(cacheKey, result);
             }
-        };
+            return result;
+        })().finally(() => inFlightRequests.delete(cacheKey));
+
+        inFlightRequests.set(cacheKey, request);
+        return request;
     },
 
     // Get A-Z List for Manga via Backend (AniList)
@@ -858,7 +876,7 @@ export const mangaService = {
                 }))) };
             } else if (USES_LOCAL_SOURCES && chapterUrl.includes('mangakatana.com')) {
                 const pages = await mangaKatanaSource.getContent(chapterUrl);
-                resultData = { pages: isTauri() ? await Promise.all(pages.map(async (page) => ({
+                resultData = { pages: (isTauri() || isNativeMobile()) ? await Promise.all(pages.map(async (page) => ({
                     ...page, imageUrl: await createLocalMediaProxyUrl(page.imageUrl, chapterUrl),
                 }))) : pages };
             } else if (chapterUrl.includes('toonily.com') || chapterUrl.includes('manhwaread.com')) {
@@ -902,7 +920,7 @@ export const mangaService = {
     },
 
     // Search manga on MangaKatana scraper with local pagination
-    async searchMangaScraper(query: string, page: number = 1, limit: number = 18) {
+    async searchMangaScraper(query: string, page: number = 1, limit: number = 18, options?: { fast?: boolean }) {
         const normalizedQuery = query.trim().toLowerCase();
         const cacheKey = `manga-search:v2:${normalizedQuery}`;
 
@@ -912,7 +930,7 @@ export const mangaService = {
                 items = await inFlightRequests.get(cacheKey)!;
             } else {
                 const request = (USES_LOCAL_SOURCES
-                    ? mangaKatanaSource.search(query).then((results) => results as ScraperManga[])
+                    ? mangaKatanaSource.search(query, options?.fast ? { maxQueries: 1 } : undefined).then((results) => results as ScraperManga[])
                     : fetch(`${API_BASE}/manga/search?q=${encodeURIComponent(query)}`)
                         .then(async (res) => {
                             const data = await res.json();

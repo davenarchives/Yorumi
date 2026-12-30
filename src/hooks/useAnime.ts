@@ -1,1 +1,1 @@
-export { useAnime } from '../context/AnimeContext';
+export { useAnime, useAnimeActions } from '../context/AnimeContext';

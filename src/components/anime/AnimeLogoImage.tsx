@@ -16,6 +16,7 @@ interface AnimeLogoImageProps {
     anime?: Anime;
     preferLogo?: boolean;
     hideFallbackText?: boolean;
+    fallbackClassName?: string;
 }
 
 // Namespace bump purges pre-proxy logos so crisp 4K TMDB logos load via Cloudflare edge proxy.
@@ -164,6 +165,7 @@ export default function AnimeLogoImage({
     anime,
     preferLogo = false,
     hideFallbackText = false,
+    fallbackClassName,
 }: AnimeLogoImageProps) {
     const resolvedId = getPositiveId(tmdbId ?? anime?.id ?? anime?.mal_id);
     const cacheKey = getCanonicalLogoCacheKey(anime, resolvedId, title, year);
@@ -257,7 +259,7 @@ export default function AnimeLogoImage({
                     }
 
                     if (!resolvedLogo && animeRef.current) {
-                        resolvedLogo = await tmdbService.getLogoForAnime(animeRef.current);
+                        resolvedLogo = await tmdbService.getLogoForAnime(animeRef.current, size === 'large' ? 'w500' : 'w300');
                     }
 
                     if (resolvedLogo) {
@@ -305,6 +307,7 @@ export default function AnimeLogoImage({
                 onError={() => {
                     setHasError(true);
                 }}
+                referrerPolicy="no-referrer"
                 loading={size === 'large' ? 'eager' : 'lazy'}
                 decoding="async"
             />
@@ -316,7 +319,7 @@ export default function AnimeLogoImage({
     }
 
     return (
-        <h1 className={`text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black text-white leading-tight line-clamp-3 ${className}`}>
+        <h1 className={fallbackClassName || `text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black text-white leading-tight line-clamp-3 ${className}`}>
             {title}
         </h1>
     );

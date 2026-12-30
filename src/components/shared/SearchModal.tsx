@@ -9,6 +9,7 @@ import { isAnimeAiring, getAiringLabel } from '../../utils/animeAiring';
 import { suggestSearchCorrection } from '../../utils/searchIntelligence';
 import { userSearchService, type PublicUserProfile } from '../../services/userService';
 import { useDebounce } from '../../hooks/useDebounce';
+import PosterImage from '../ui/PosterImage';
 
 interface SearchModalProps {
     isOpen: boolean;
@@ -20,7 +21,7 @@ export default function SearchModal({ isOpen, onClose, type }: SearchModalProps)
     const navigate = useNavigate();
     const { language } = useTitleLanguage();
     const isUserSearch = type === 'users';
-    const { searchQuery, setSearchQuery, searchResults, isSearching } = useNavbarSearch({
+    const { searchQuery, debouncedSearchQuery, setSearchQuery, searchResults, isSearching, searchStatus, retrySearch } = useNavbarSearch({
         activeTab: isUserSearch ? 'anime' : type,
         language,
         enabled: isOpen && !isUserSearch,
@@ -56,13 +57,12 @@ export default function SearchModal({ isOpen, onClose, type }: SearchModalProps)
         // Load recent searches from local storage
         try {
             const saved = localStorage.getItem(storageKey);
-            if (saved) {
-                // The storage namespace changes when the modal switches media type.
-                // eslint-disable-next-line react-hooks/set-state-in-effect
-                setRecentSearches(JSON.parse(saved));
-            }
+            // The storage namespace changes when the modal switches media type.
+            // eslint-disable-next-line react-hooks/set-state-in-effect
+            setRecentSearches(saved ? JSON.parse(saved) : []);
         } catch (e) {
             console.error('Failed to parse recent searches', e);
+            setRecentSearches([]);
         }
     }, [type, storageKey]);
 
@@ -74,14 +74,20 @@ export default function SearchModal({ isOpen, onClose, type }: SearchModalProps)
             // Lock body scroll
             document.body.style.overflow = 'hidden';
 
-            // Add escape key listener
+            // Add escape key & Android hardware back listeners
             const handleEscape = (e: KeyboardEvent) => {
                 if (e.key === 'Escape') onClose();
             };
+            const handleNativeBack = (e: Event) => {
+                e.stopImmediatePropagation();
+                onClose();
+            };
             window.addEventListener('keydown', handleEscape);
+            window.addEventListener('yorumi-native-back', handleNativeBack, true);
             return () => {
                 document.body.style.overflow = '';
                 window.removeEventListener('keydown', handleEscape);
+                window.removeEventListener('yorumi-native-back', handleNativeBack, true);
             };
         } else {
             document.body.style.overflow = '';
@@ -156,17 +162,18 @@ export default function SearchModal({ isOpen, onClose, type }: SearchModalProps)
         }
     };
 
-    const filteredResults = searchResults.filter(item => {
+    const filteredResults = useMemo(() => searchResults.filter(item => {
         if (type === 'manga' || type === 'ln') return true;
-        const itemType = (item.type || '').toUpperCase();
-        return ['TV', 'SERIES', 'ONA', 'OVA', 'MOVIE', 'SPECIAL'].includes(itemType);
-    });
+        const itemType = (item.type || '').toUpperCase().trim();
+        if (!itemType || itemType === 'UNKNOWN') return true;
+        return ['TV', 'TV_SHORT', 'TV SERIES', 'SERIES', 'ONA', 'OVA', 'MOVIE', 'SPECIAL'].includes(itemType);
+    }), [searchResults, type]);
 
     const suggestion = useMemo(() => {
-        const trimmed = searchQuery.trim();
+        const trimmed = debouncedSearchQuery.trim();
         if (trimmed.length < 2) return null;
         return suggestSearchCorrection(trimmed, filteredResults.map((item) => item.title));
-    }, [searchQuery, filteredResults]);
+    }, [debouncedSearchQuery, filteredResults]);
 
     return (
         <AnimatePresence>
@@ -347,7 +354,7 @@ export default function SearchModal({ isOpen, onClose, type }: SearchModalProps)
                                                     className="flex items-center gap-4 p-2 rounded-xl cursor-pointer group transition-colors"
                                                 >
                                                     <div className="w-[42px] h-[58px] rounded overflow-hidden bg-[#1a1a1a] flex-shrink-0">
-                                                        <img src={item.image} alt={item.title} className="w-full h-full object-cover" />
+                                                        <PosterImage src={item.image} alt={item.title} priority className="w-full h-full object-cover" showTitleFallback={false} />
                                                     </div>
                                                     <div className="flex-1 min-w-0">
                                                         <h3 className="text-white font-bold text-base truncate group-hover:text-white/90">{item.title}</h3>
@@ -371,9 +378,35 @@ export default function SearchModal({ isOpen, onClose, type }: SearchModalProps)
                                                 </div>
                                             );
                                         })
-                                    ) : searchQuery.trim().length >= 2 ? (
+                                    ) : searchStatus === 'offline' ? (
+                                        <div className="flex flex-col items-center gap-2 py-12 text-center text-gray-400">
+                                            <span>Network unavailable. Connect to search remote titles.</span>
+                                            <button
+                                                type="button"
+                                                onClick={retrySearch}
+                                                className="rounded-full bg-white/10 px-4 py-1.5 text-xs font-semibold text-white hover:bg-white/20 transition-colors cursor-pointer"
+                                            >
+                                                Retry
+                                            </button>
+                                        </div>
+                                    ) : searchStatus === 'error' ? (
+                                        <div className="flex flex-col items-center gap-2 py-12 text-center text-amber-300/90">
+                                            <span>Provider temporarily unavailable.</span>
+                                            <button
+                                                type="button"
+                                                onClick={retrySearch}
+                                                className="rounded-full bg-white/10 px-4 py-1.5 text-xs font-semibold text-white hover:bg-white/20 transition-colors cursor-pointer"
+                                            >
+                                                Retry
+                                            </button>
+                                        </div>
+                                    ) : searchStatus === 'empty' && debouncedSearchQuery.trim().length >= 2 ? (
                                         <div className="text-center py-12 text-gray-400">
-                                            No results found for "{searchQuery}"
+                                            No matching titles for &ldquo;{debouncedSearchQuery.trim()}&rdquo;
+                                        </div>
+                                    ) : searchQuery.trim().length === 1 ? (
+                                        <div className="text-center py-12 text-gray-500 text-sm">
+                                            Keep typing to search...
                                         </div>
                                     ) : null}
                                 </div>

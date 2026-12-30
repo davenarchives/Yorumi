@@ -14,11 +14,16 @@ import { useFavoriteAnime } from '../hooks/useFavoriteAnime';
 import { useFavoriteManga } from '../hooks/useFavoriteManga';
 import { useFavoriteLN } from '../hooks/useFavoriteLN';
 import { useDownloads } from '../hooks/useDownloads';
-import { downloadService } from '../services/downloadService';
+import { downloadService, isDownloadAnimeIdMatch } from '../services/downloadService';
+import {
+    isPlayableAnimeDownload,
+    isPlayableLNDownload,
+    isPlayableMangaDownload,
+} from '../utils/offlineFiltering';
 import { useMangaDownloads } from '../hooks/useMangaDownloads';
 import { useLNDownloads } from '../hooks/useLNDownloads';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
-import { handleImageError } from '../utils/image';
+import { getDisplayImageUrl, handleImageError } from '../utils/image';
 import { getAnimeDetailsRouteId, parseAnimeRouteId, buildAnimeRouteId } from '../utils/animeNavigation';
 import { storage, type WatchListItem } from '../utils/storage';
 import { useAppPrefs } from '../utils/appPrefs';
@@ -312,14 +317,23 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
 
     useEffect(() => {
         if (!isSelectionMode) return;
+        const exitSelection = () => {
+            setSelectedIds(new Set());
+            setIsSelectionDownloadOpen(false);
+        };
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                setSelectedIds(new Set());
-                setIsSelectionDownloadOpen(false);
-            }
+            if (event.key === 'Escape') exitSelection();
+        };
+        const onNativeBack = (event: Event) => {
+            event.stopImmediatePropagation();
+            exitSelection();
         };
         document.addEventListener('keydown', onKeyDown);
-        return () => document.removeEventListener('keydown', onKeyDown);
+        window.addEventListener('yorumi-native-back', onNativeBack, true);
+        return () => {
+            document.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('yorumi-native-back', onNativeBack, true);
+        };
     }, [isSelectionMode]);
 
     useEffect(() => {
@@ -498,8 +512,9 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
                     }
                 });
             });
+            const playableAnimeDownloads = downloads.filter(isPlayableAnimeDownload);
             const animeDownloadGroups = new Map<string, typeof downloads>();
-            downloads.forEach((download) => {
+            playableAnimeDownloads.forEach((download) => {
                 const key = String(download.animeId || download.animeTitle).trim();
                 const group = animeDownloadGroups.get(key);
                 if (group) group.push(download);
@@ -556,8 +571,9 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
                 if ([...items.values()].some((entry) => entry.title.toLowerCase() === item.mangaTitle.toLowerCase())) return;
                 items.set(String(item.mangaId), { id: String(item.mangaId), title: item.mangaTitle, image: item.mangaPoster || item.mangaImage, count: item.totalCount || Number(item.chapterNumber), route: `/manga/details/${encodeURIComponent(item.mangaId)}`, state: { manga: { id: item.mangaId, mal_id: item.mangaId, scraper_id: item.mangaId, title: item.mangaTitle, title_english: item.mangaTitle, images: { jpg: { image_url: item.mangaPoster || item.mangaImage, large_image_url: item.mangaPoster || item.mangaImage } }, chapters: item.totalCount || null, status: item.mediaStatus, type: 'Manga', score: 0 } } });
             });
+            const playableMangaDownloads = mangaDownloads.filter(isPlayableMangaDownload);
             const mangaDownloadGroups = new Map<string, typeof mangaDownloads>();
-            mangaDownloads.forEach((download) => {
+            playableMangaDownloads.forEach((download) => {
                 const key = String(download.mangaId || download.mangaTitle).trim();
                 const group = mangaDownloadGroups.get(key);
                 if (group) group.push(download);
@@ -583,8 +599,9 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
                 if ([...items.values()].some((entry) => entry.title.toLowerCase() === item.novelTitle.toLowerCase())) return;
                 items.set(String(item.novelId), { id: String(item.novelId), title: item.novelTitle, image: item.coverImage, count: item.chapterNumber, route: `/ln/details/${encodeURIComponent(String(item.novelId))}`, state: { ln: { id: item.novelId, mal_id: item.novelId, scraper_id: String(item.novelId).includes(':') ? item.novelId : undefined, title: item.novelTitle, title_english: item.novelTitle, images: { jpg: { image_url: item.coverImage, large_image_url: item.coverImage } }, type: 'NOVEL', score: 0 } } });
             });
+            const playableLNDownloads = lnDownloads.filter(isPlayableLNDownload);
             const lnDownloadGroups = new Map<string, typeof lnDownloads>();
-            lnDownloads.forEach((download) => {
+            playableLNDownloads.forEach((download) => {
                 const key = String(download.novelId || download.novelTitle).trim();
                 lnDownloadGroups.set(key, [...(lnDownloadGroups.get(key) || []), download]);
             });
@@ -722,11 +739,17 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
                         ? watchedFromHistory
                         : Number(progress?.episodeNumber || 0);
                 const unreadCount = total > 0 ? Math.max(0, total - Math.floor(watchedCount)) : 0;
+                const matchingAnimeDownloads = downloads.filter(
+                    (entry) =>
+                        isPlayableAnimeDownload(entry) &&
+                        (isDownloadAnimeIdMatch(entry.animeId, item.id, animeState?.id || Number(bookmark?.anilistId || 0) || undefined)
+                            || normalizeLibraryTitle(entry.animeTitle) === normalizedTitle)
+                );
                 return {
                     ...item,
-                    count: unreadCount,
+                    count: isOffline ? matchingAnimeDownloads.length : unreadCount,
                     totalCount: total,
-                    downloaded: downloads.some((entry) => String(entry.animeId) === item.id || normalizeLibraryTitle(entry.animeTitle) === normalizedTitle),
+                    downloaded: matchingAnimeDownloads.length > 0,
                     started: Boolean(progress) || watchedCount > 0,
                     completed: bookmark?.status === 'completed' || (total > 0 && unreadCount === 0),
                     watchlisted: Boolean(bookmark),
@@ -767,11 +790,18 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
                         ? readFromHistory
                         : Math.floor(progressChapter);
                 const unreadCount = total > 0 ? Math.max(0, total - readCount) : 0;
+                const normalizedItemMangaId = String(item.id || '').trim().replace(/^mk:/i, '');
+                const matchingMangaDl = mangaDownloads.filter(
+                    (entry) =>
+                        isPlayableMangaDownload(entry) &&
+                        (String(entry.mangaId || '').trim().replace(/^mk:/i, '') === normalizedItemMangaId
+                            || normalizeLibraryTitle(entry.mangaTitle) === normalizedTitle)
+                );
                 return {
                     ...item,
-                    count: unreadCount,
+                    count: isOffline ? matchingMangaDl.length : unreadCount,
                     totalCount: total,
-                    downloaded: mangaDownloads.some((entry) => String(entry.mangaId) === item.id || normalizeLibraryTitle(entry.mangaTitle) === normalizedTitle),
+                    downloaded: matchingMangaDl.length > 0,
                     started: Boolean(progress) || readCount > 0,
                     completed: bookmark?.status === 'completed' || (total > 0 && unreadCount === 0),
                     watchlisted: Boolean(bookmark),
@@ -805,11 +835,16 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
             const progressChapter = Number(progress?.chapterNumber || 0) || 0;
             const readCount = readFromHistory > 0 ? readFromHistory : Math.floor(progressChapter);
             const unreadCount = total > 0 ? Math.max(0, total - readCount) : 0;
+            const matchingLNDl = lnDownloads.filter(
+                (entry) =>
+                    isPlayableLNDownload(entry) &&
+                    (String(entry.novelId) === item.id || normalizeLibraryTitle(entry.novelTitle) === normalizedTitle)
+            );
             return {
                 ...item,
-                count: unreadCount,
+                count: isOffline ? matchingLNDl.length : unreadCount,
                 totalCount: total,
-                downloaded: lnDownloads.some((entry) => String(entry.novelId) === item.id || normalizeLibraryTitle(entry.novelTitle) === normalizedTitle),
+                downloaded: matchingLNDl.length > 0,
                 started: Boolean(progress) || readCount > 0,
                 completed: /completed|finished/i.test(bookmark?.mediaStatus || '') || (total > 0 && unreadCount === 0),
                 watchlisted: Boolean(bookmark),
@@ -846,48 +881,46 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
         lnReadList, continueLNList, favoriteLN, lnDownloads,
     ]);
 
-    // Save & hydrate all Library posters locally for full offline availability (Mihon-style)
+    // Warm offline image cache quietly while online; only hydrate blob URLs into state when offline
+    // (avoids 2x downloads and visible HTTPS -> blob: image swaps/flashes while online).
     useEffect(() => {
-        const visibleUrls = Array.from(new Set(mobileLibraryItems.map((item) => item.image).filter(Boolean)));
-        if (allLibraryPosterUrls.length === 0 && visibleUrls.length === 0) return;
+        if (allLibraryPosterUrls.length === 0) return;
         let cancelled = false;
 
-        const hydrateCached = async () => {
-            const entries = await Promise.all(
+        if (!isOnline) {
+            const visibleUrls = Array.from(new Set(allLibraryPosterUrls));
+            void Promise.all(
                 visibleUrls.map(async (url) => {
                     const cached = await getCachedImage(url);
                     return cached ? ([url, cached] as const) : null;
                 })
-            );
-            if (cancelled) return;
-            const updates: Record<string, string> = {};
-            for (const entry of entries) {
-                if (entry) updates[entry[0]] = entry[1];
-            }
-            if (Object.keys(updates).length > 0) {
-                setCachedPosters((prev) => ({ ...prev, ...updates }));
-            }
-        };
-
-        void hydrateCached().then(async () => {
-            if (!cancelled && isOnline && allLibraryPosterUrls.length > 0) {
-                // Prioritize currently visible tab posters first, then warm the other tabs
-                const visibleSet = new Set(visibleUrls);
-                const ordered = [
-                    ...visibleUrls,
-                    ...allLibraryPosterUrls.filter((u) => !visibleSet.has(u)),
-                ];
-                await prefetchImages(ordered);
-                if (!cancelled) {
-                    await hydrateCached();
+            ).then((entries) => {
+                if (cancelled) return;
+                const updates: Record<string, string> = {};
+                for (const entry of entries) {
+                    if (entry) updates[entry[0]] = entry[1];
                 }
+                if (Object.keys(updates).length > 0) {
+                    setCachedPosters((prev) => ({ ...prev, ...updates }));
+                }
+            });
+            return () => {
+                cancelled = true;
+            };
+        }
+
+        // Warm CacheStorage in background without forcing React re-renders or blob swaps
+        const timer = window.setTimeout(() => {
+            if (!cancelled) {
+                void prefetchImages(allLibraryPosterUrls.slice(0, 60));
             }
-        });
+        }, 1200);
 
         return () => {
             cancelled = true;
+            window.clearTimeout(timer);
         };
-    }, [isOnline, mobileLibraryItems, allLibraryPosterUrls]);
+    }, [isOnline, allLibraryPosterUrls]);
 
     // Background-cache Manga & Light Novel metadata + chapter lists for all Library entries while online
     useEffect(() => {
@@ -1064,6 +1097,8 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
             ? 'all'
             : activeCategoryIdState;
 
+    const effectiveDownloadedOnly = !isReadOnly && (downloadedOnly || isOffline);
+
     const visibleMobileLibraryItems = useMemo(() => {
         const isWatchlistCategory = activeCategoryId === WATCHLIST_CATEGORY_ID;
         const isFavoritesCategory = activeCategoryId === FAVORITES_CATEGORY_ID;
@@ -1072,7 +1107,7 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
         const categoryIds = category ? new Set(category.itemIds) : null;
         const query = searchQuery.trim();
         const filtered = mobileLibraryItems.filter((item) => {
-            if (downloadedOnly && !item.downloaded) return false;
+            if (effectiveDownloadedOnly && !item.downloaded) return false;
             if (isWatchlistCategory && !item.watchlisted) return false;
             if (isFavoritesCategory && !item.favorited) return false;
             if (categoryIds && !categoryIds.has(item.id)) return false;
@@ -1092,7 +1127,7 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
             if (sortBy === 'recent') comparison = (a.updatedAt || 0) - (b.updatedAt || 0);
             return sortAscending ? comparison : -comparison;
         });
-    }, [activeCategories, activeCategoryId, activeFilters, activeTab, downloadedOnly, mobileLibraryItems, searchQuery, sortAscending, sortBy]);
+    }, [activeCategories, activeCategoryId, activeFilters, activeTab, effectiveDownloadedOnly, mobileLibraryItems, searchQuery, sortAscending, sortBy]);
 
     const saveCategory = () => {
         const name = categoryName.trim();
@@ -1993,9 +2028,11 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
                         gridTemplateColumns: `repeat(${itemsPerRow}, minmax(0, 1fr))`
                     }}
                 >
-                    {visibleMobileLibraryItems.map((item) => {
+                    {visibleMobileLibraryItems.map((item, idx) => {
                         const isSelected = selectedIds.has(item.id);
-                        const displayImage = (item.image && cachedPosters[item.image]) || item.image;
+                        const displayImage = (!isOnline && item.image && cachedPosters[item.image])
+                            ? cachedPosters[item.image]
+                            : getDisplayImageUrl(item.image);
                         return (
                         <div
                             key={`${activeTab}-${item.id}`}
@@ -2037,22 +2074,29 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
                             }`}
                         >
                             {/* Cover image */}
-                            <div className={`relative shrink-0 overflow-hidden rounded-xl bg-white/5 shadow-md group-hover:shadow-2xl transition-all ${
+                            <div className={`relative shrink-0 overflow-hidden rounded-xl bg-white/5 shadow-md group-hover:shadow-2xl transition-shadow ${
                                 displayMode === 'list' ? 'h-20 w-14 border border-white/5' : `aspect-[2/3] w-full ${
                                     isSelected
                                         ? 'ring-2 ring-white border border-white'
                                         : 'border border-white/5'
                                 }`
                             }`}>
-                                {displayImage && (
+                                {displayImage ? (
                                     <img
                                         src={displayImage}
                                         alt={item.title}
                                         draggable={false}
+                                        decoding="async"
+                                        referrerPolicy="no-referrer"
+                                        fetchPriority={idx < 8 ? 'high' : undefined}
                                         onError={(e) => handleImageError(e, item.title)}
                                         className="pointer-events-none h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
-                                        loading="lazy"
+                                        loading={idx < 8 ? 'eager' : 'lazy'}
                                     />
+                                ) : (
+                                    <div className="flex h-full w-full items-center justify-center bg-[#14151c] p-2 text-center">
+                                        <span className="line-clamp-3 text-[11px] font-semibold text-white/45">{item.title}</span>
+                                    </div>
                                 )}
                                 {/* Selection tint overlay */}
                                 {isSelected && displayMode !== 'list' && (
@@ -2067,7 +2111,7 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
                                     <span className={`absolute left-2 top-2 rounded-md px-2 py-0.5 text-[11px] font-bold shadow ${
                                         isSelected
                                             ? 'bg-white text-black'
-                                            : 'bg-black/75 backdrop-blur text-white'
+                                            : 'bg-black/85 text-white'
                                     }`}>
                                         {item.count}
                                     </span>
@@ -2099,7 +2143,7 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
                                 {/* Cover only hover indicator */}
                                 {displayMode === 'cover' && !isSelectionMode && (
                                     <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                                        <div className="w-10 h-10 rounded-full bg-white/20 backdrop-blur flex items-center justify-center shadow-lg">
+                                        <div className="w-10 h-10 rounded-full bg-white/25 md:backdrop-blur flex items-center justify-center shadow-lg">
                                             {activeTab === 'anime' ? (
                                                 <Play className="w-5 h-5 text-white fill-white ml-0.5" />
                                             ) : (
@@ -2202,12 +2246,14 @@ export default function LibraryPage({ readOnlyProfile }: { readOnlyProfile?: Pub
                                         Turn off Downloaded only
                                     </button>
                                 </>
-                            ) : isOffline && activeTab === 'anime' && !searchQuery && activeFilters.size === 0 && activeCategoryId === 'all' ? (
+                            ) : isOffline && !isReadOnly && !searchQuery && activeFilters.size === 0 && activeCategoryId === 'all' ? (
                                 <>
                                     <Download className="mb-3 h-9 w-9 text-zinc-500" />
-                                    <p className="text-base font-semibold text-white">No downloaded anime</p>
+                                    <p className="text-base font-semibold text-white">
+                                        No downloaded {LIBRARY_TAB_LABELS[activeTab].toLowerCase()}
+                                    </p>
                                     <p className="mt-1 max-w-xs text-xs text-zinc-400">
-                                        Episodes you download while online will appear here for offline viewing.
+                                        You&apos;re offline. Only downloaded {LIBRARY_TAB_LABELS[activeTab].toLowerCase()} entries are shown until you reconnect.
                                     </p>
                                 </>
                             ) : (

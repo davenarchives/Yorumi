@@ -427,7 +427,7 @@ const resolveFallbackArtwork = async (anime: Anime, kind: 'backdrop' | 'logo'): 
     if (anizip?.imdbId) {
         const metahubUrl = kind === 'logo'
             ? `https://images.metahub.space/logo/medium/${anizip.imdbId}/img`
-            : `https://images.metahub.space/background/medium/${anizip.imdbId}/img`;
+            : `https://images.metahub.space/background/large/${anizip.imdbId}/img`;
         const verified = await probeImageUrl(metahubUrl);
         if (verified) return verified;
     }
@@ -459,7 +459,7 @@ export const tmdbService = {
         const result = await tmdbFetch<{ results?: Array<{ name: string; logo_path?: string | null }> }>(`/search/company?${params.toString()}`);
         const normalized = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
         const company = result.results?.find((item) => normalized(item.name) === normalized(name));
-        const url = company?.logo_path ? buildTmdbImageUrl(company.logo_path, 'original') : null;
+        const url = company?.logo_path ? buildTmdbImageUrl(company.logo_path, 'w500') : null;
         if (url) writeCachedValue(cacheKey, url);
         return url;
     },
@@ -564,7 +564,7 @@ export const tmdbService = {
                 },
             },
             anilist_cover_image: buildTmdbImageUrl(payload.poster_path, 'w780'),
-            anilist_banner_image: buildTmdbImageUrl(payload.backdrop_path, 'original'),
+            anilist_banner_image: buildTmdbImageUrl(payload.backdrop_path, 'w1280'),
             synopsis: payload.overview || '',
             score: payload.vote_average ? Math.round(payload.vote_average * 10) / 10 : 0,
             status,
@@ -608,12 +608,164 @@ export const tmdbService = {
         }
         const anizip = episodeMetadataService.getCachedEpisodeMetadata(anime.id, anime.mal_id);
         if (anizip?.imdbId) {
-            const metahubUrl = `https://images.metahub.space/background/medium/${anizip.imdbId}/img`;
+            const metahubUrl = `https://images.metahub.space/background/large/${anizip.imdbId}/img`;
             if (readCachedValue<boolean>(`probe:${metahubUrl}`) === true) {
                 return metahubUrl;
             }
         }
         return anizip?.backdrop || anizip?.banner || null;
+    },
+
+    getCachedPosterForAnime(anime: Partial<Anime> | null | undefined, size: 'w500' | 'w780' | 'original' = 'w780'): string | null {
+        if (!anime || !hasTmdbAccess()) return null;
+        for (const key of [
+            anime.id ? `al:${anime.id}` : '',
+            anime.mal_id ? `mal:${anime.mal_id}` : '',
+            getSeededTmdbId(anime as Anime) ? `tmdb:${getSeededTmdbId(anime as Anime)}` : '',
+            ...([anime.title_english, anime.title_romaji, anime.title].map((t) => {
+                const norm = normalizeTitle(t);
+                return norm ? `title:${norm}` : '';
+            })),
+        ].filter(Boolean)) {
+            const cachedPath = readCachedValue<string>(`poster-path:${key}`);
+            if (cachedPath) {
+                return buildTmdbImageUrl(cachedPath, size);
+            }
+        }
+        const isMovie = String(anime.type || '').toUpperCase() === 'MOVIE';
+        const detailsCacheKey = isMovie
+            ? `movie-${getAnimeDetailsCacheKey(anime as Anime)}`
+            : getAnimeDetailsCacheKey(anime as Anime);
+        const cachedDetails = readCachedValue<TmdbTvDetails | TmdbMovieDetails | null>(detailsCacheKey);
+        if (cachedDetails?.poster_path) {
+            return buildTmdbImageUrl(cachedDetails.poster_path, size);
+        }
+        return null;
+    },
+
+    async getPosterForAnime(anime: Anime, size: 'w500' | 'w780' | 'original' = 'w780'): Promise<string | null> {
+        const cachedUrl = this.getCachedPosterForAnime(anime, size);
+        if (cachedUrl) return cachedUrl;
+        if (!hasTmdbAccess()) return null;
+
+        const isMovie = String(anime.type || '').toUpperCase() === 'MOVIE';
+        const details = isMovie ? await resolveMovieDetails(anime) : await resolveTvDetails(anime);
+        const chosenPath = details?.poster_path || null;
+        if (chosenPath && details?.id) {
+            for (const key of [
+                anime.id ? `al:${anime.id}` : '',
+                anime.mal_id ? `mal:${anime.mal_id}` : '',
+                details.id ? `tmdb:${details.id}` : '',
+                ...([anime.title_english, anime.title_romaji, anime.title].map((t) => {
+                    const norm = normalizeTitle(t);
+                    return norm ? `title:${norm}` : '';
+                })),
+            ].filter(Boolean)) {
+                writeCachedValue(`poster-path:${key}`, chosenPath);
+            }
+            return buildTmdbImageUrl(chosenPath, size);
+        }
+        return null;
+    },
+
+    async getTrailerKeyForAnime(anime: Anime): Promise<string | null> {
+        if (!anime) return null;
+        if (anime.trailer?.id && (!anime.trailer.site || anime.trailer.site.toLowerCase() === 'youtube')) {
+            return anime.trailer.id;
+        }
+
+        const cacheKeys = [
+            anime.id ? `al:${anime.id}` : '',
+            anime.mal_id ? `mal:${anime.mal_id}` : '',
+            getSeededTmdbId(anime) ? `tmdb:${getSeededTmdbId(anime)}` : '',
+            ...([anime.title_english, anime.title_romaji, anime.title].map((t) => {
+                const norm = normalizeTitle(t);
+                return norm ? `title:${norm}` : '';
+            })),
+        ].filter(Boolean);
+
+        for (const key of cacheKeys) {
+            const cached = readCachedValue<string | null>(`trailer-key:${key}`);
+            if (typeof cached === 'string' && cached.length > 0) return cached;
+        }
+
+        const saveTrailer = (videoKey: string) => {
+            for (const key of cacheKeys) {
+                writeCachedValue(`trailer-key:${key}`, videoKey);
+            }
+            return videoKey;
+        };
+
+        // 1. Try TMDB official YouTube trailers / teasers (fast & works for movies + TV)
+        if (hasTmdbAccess()) {
+            const isMovie = String(anime.type || '').toUpperCase() === 'MOVIE';
+            const details = isMovie
+                ? await resolveMovieDetails(anime).catch(() => null)
+                : await resolveTvDetails(anime).catch(() => null);
+            const mediaPath = isMovie ? 'movie' : 'tv';
+            if (details?.id) {
+                const videos = await tmdbFetch<{
+                    results?: Array<{ key?: string; site?: string; type?: string; official?: boolean }>;
+                }>(`/${mediaPath}/${details.id}/videos?include_video_language=en,ja,null`).catch(() => null);
+                const ytList = (videos?.results || []).filter(
+                    (v) => v?.key && String(v.site || '').toLowerCase() === 'youtube'
+                );
+                const typeRank = (t?: string) => {
+                    const lower = String(t || '').toLowerCase();
+                    if (lower === 'trailer') return 3;
+                    if (lower === 'teaser') return 2;
+                    if (lower === 'clip') return 1;
+                    return 0;
+                };
+                const picked = [...ytList].sort(
+                    (a, b) =>
+                        (b.official ? 1 : 0) - (a.official ? 1 : 0)
+                        || typeRank(b.type) - typeRank(a.type)
+                )[0];
+                if (picked?.key) {
+                    return saveTrailer(picked.key);
+                }
+            }
+        }
+
+        // 2. Fall back to AniList GraphQL trailer field
+        try {
+            const numericId = Number(anime.id || 0);
+            const numericMalId = Number(anime.mal_id || 0);
+            const searchTitle = String(anime.title_romaji || anime.title_english || anime.title || '').trim();
+            const query = numericId > 0
+                ? 'query($id:Int){Media(id:$id,type:ANIME){trailer{id site}}}'
+                : numericMalId > 0
+                    ? 'query($idMal:Int){Media(idMal:$idMal,type:ANIME){trailer{id site}}}'
+                    : searchTitle
+                        ? 'query($search:String){Media(search:$search,type:ANIME){trailer{id site}}}'
+                        : '';
+            if (query) {
+                const variables = numericId > 0
+                    ? { id: numericId }
+                    : numericMalId > 0
+                        ? { idMal: numericMalId }
+                        : { search: searchTitle };
+                const res = await fetch('https://graphql.anilist.co', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                    body: JSON.stringify({ query, variables }),
+                });
+                if (res.ok) {
+                    const json = (await res.json()) as {
+                        data?: { Media?: { trailer?: { id?: string; site?: string } | null } | null };
+                    };
+                    const tr = json.data?.Media?.trailer;
+                    if (tr?.id && (!tr.site || tr.site.toLowerCase() === 'youtube')) {
+                        return saveTrailer(tr.id);
+                    }
+                }
+            }
+        } catch {
+            // Ignore AniList fallback errors
+        }
+
+        return null;
     },
 
     async getBackdropForAnime(anime: Anime, size: 'w780' | 'w1280' | 'original' = 'original'): Promise<string | null> {
@@ -664,7 +816,7 @@ export const tmdbService = {
         return resolveFallbackArtwork(anime, 'backdrop');
     },
 
-    async getLogoForAnime(anime: Anime): Promise<string | null> {
+    async getLogoForAnime(anime: Anime, size: 'w300' | 'w500' | 'original' = 'w500'): Promise<string | null> {
         if (!hasTmdbAccess()) {
             return resolveFallbackArtwork(anime, 'logo');
         }
@@ -687,7 +839,7 @@ export const tmdbService = {
         )[0];
 
         if (selected?.file_path) {
-            return buildTmdbImageUrl(selected.file_path, 'original');
+            return buildTmdbImageUrl(selected.file_path, size);
         }
         return resolveFallbackArtwork(anime, 'logo');
     },

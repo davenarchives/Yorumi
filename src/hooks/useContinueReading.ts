@@ -24,6 +24,13 @@ interface Chapter {
     title?: string;
 }
 
+export interface MangaReadPosition {
+    pageIndex?: number;
+    totalPages?: number;
+    scrollRatio?: number;
+    readingMode?: string;
+}
+
 export function useContinueReading() {
     const { recordActivity } = useActivityHistory();
     const [continueReadingList, setContinueReadingList] = useState<ReadProgress[]>(() => storage.getContinueReading());
@@ -38,13 +45,38 @@ export function useContinueReading() {
         return () => window.removeEventListener('yorumi-storage-updated', reload);
     }, [reload]);
 
-    const saveProgress = useCallback(async (manga: Manga, chapter: Chapter) => {
+    const saveProgress = useCallback(async (manga: Manga, chapter: Chapter, position?: MangaReadPosition) => {
         const mangaId = String(manga.scraper_id || manga.id || manga.mal_id);
+
+        // Preserve saved page/scroll position if the caller did not explicitly pass one
+        // and we are still on the same chapter (prevents initial reader mount from wiping page progress).
+        let pageIndex = position?.pageIndex;
+        let totalPages = position?.totalPages;
+        let scrollRatio = position?.scrollRatio;
+        let readingMode = position?.readingMode;
+
+        if (pageIndex === undefined && scrollRatio === undefined) {
+            const existing = storage.getContinueReading().find(
+                (item) =>
+                    String(item.mangaId) === mangaId &&
+                    (String(item.chapterId) === String(chapter.id) || String(item.chapterNumber) === String(chapter.chapter))
+            );
+            if (existing) {
+                pageIndex = existing.pageIndex;
+                totalPages = existing.totalPages;
+                scrollRatio = existing.scrollRatio;
+                readingMode = readingMode ?? existing.readingMode;
+            }
+        }
 
         const progress: ReadProgress = {
             mangaId,
             chapterId: chapter.id,
             chapterNumber: chapter.chapter,
+            pageIndex,
+            totalPages,
+            scrollRatio,
+            readingMode,
             timestamp: Date.now(),
             lastRead: Date.now(),
             mangaTitle: manga.title,

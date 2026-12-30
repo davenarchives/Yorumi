@@ -12,6 +12,9 @@ import { useReadList } from '../hooks/useReadList';
 import { useFavoriteManga } from '../hooks/useFavoriteManga';
 import { useContinueReading } from '../hooks/useContinueReading';
 import { useMangaDownloads } from '../hooks/useMangaDownloads';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { useAppPrefs } from '../utils/appPrefs';
+import { filterMangaChaptersForOffline, isPlayableMangaDownload } from '../utils/offlineFiltering';
 import { downloadService } from '../services/downloadService';
 import { slugify } from '../utils/slugify';
 import type { Manga, MangaChapter } from '../types/manga';
@@ -63,19 +66,14 @@ const ChapterList = ({
     const mangaTitle = manga?.title || 'Manga';
     const mangaImage = manga?.images?.jpg?.large_image_url || manga?.images?.jpg?.image_url || '';
 
-    // Filter by search query
-    const filteredChapters = chapters.filter(ch => 
-        ch.title.toLowerCase().includes(searchQuery.toLowerCase())
-    );
-
-    // Sort chapters
-    // Assuming original chapters are newest-first (desc)
-    const sortedChapters = [...filteredChapters];
-    if (sortOrder === 'asc') {
-        sortedChapters.reverse();
-    }
-
-    const currentChapters = sortedChapters;
+    // Filter and sort chapters (memoized so scroll/download updates don't re-filter 1000+ chapters)
+    const currentChapters = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        const filtered = q
+            ? chapters.filter((ch) => ch.title.toLowerCase().includes(q))
+            : chapters;
+        return sortOrder === 'asc' ? [...filtered].reverse() : filtered;
+    }, [chapters, searchQuery, sortOrder]);
 
     useEffect(() => {
         const toggleSort = () => setSortOrder(prev => prev === 'desc' ? 'asc' : 'desc');
@@ -299,6 +297,9 @@ export default function MangaDetailsPage() {
     const { continueReadingList } = useContinueReading();
     const { language } = useTitleLanguage();
     const { downloads: mangaDownloads, downloadAll: downloadAllManga } = useMangaDownloads();
+    const isOnline = useOnlineStatus();
+    const { downloadedOnly } = useAppPrefs();
+    const isFromDownloads = Boolean((location.state as { fromDownloads?: boolean } | null)?.fromDownloads);
 
     const isDesktopApp = supportsReadingExports();
 
@@ -322,7 +323,7 @@ export default function MangaDetailsPage() {
         ? selectedManga
         : routeMatchesCurrentRoute
             ? routeManga
-            : selectedManga || routeManga;
+            : null;
 
     const cachedOfflineManga = useMemo(
         () => offlineLibraryCache.getMangaMeta([id, rawDisplayManga?.id, rawDisplayManga?.mal_id, rawDisplayManga?.scraper_id]),
@@ -363,6 +364,7 @@ export default function MangaDetailsPage() {
         const targetId = normalizeMangaRouteId(id);
         const targetTitle = (displayManga?.title || '').toLowerCase().trim();
         return mangaDownloads.filter((d) => {
+            if (!isPlayableMangaDownload(d)) return false;
             if (normalizeMangaRouteId(d.mangaId) === targetId) return true;
             if (targetTitle && d.mangaTitle.toLowerCase().trim() === targetTitle) return true;
             return false;
@@ -392,11 +394,15 @@ export default function MangaDetailsPage() {
         }
     }, [mangaChapters, id, displayManga?.id, displayManga?.mal_id, displayManga?.scraper_id]);
 
-    const effectiveChapters = mangaChapters.length > 0
-        ? mangaChapters
+    const matchedMangaChapters = selectedMatchesCurrentRoute ? mangaChapters : [];
+    const baseChapters = matchedMangaChapters.length > 0
+        ? matchedMangaChapters
         : cachedOfflineChapters.length > 0
             ? cachedOfflineChapters
             : downloadedChapters;
+    const effectiveChapters = (!isOnline || isFromDownloads || downloadedOnly)
+        ? filterMangaChaptersForOffline(baseChapters, matchingMangaDownloads)
+        : baseChapters;
 
     const [storageReadVersion, setStorageReadVersion] = useState(0);
     useEffect(() => {
@@ -588,7 +594,7 @@ export default function MangaDetailsPage() {
     return (
         <div className="relative min-h-screen overflow-x-hidden bg-[#070707] text-white pb-24 md:pb-16 fade-in animate-in duration-300" style={{ paddingBottom: 'calc(5rem + env(safe-area-inset-bottom, 0px))' }}>
             <div
-                className={`fixed inset-x-0 yorumi-mobile-details-header z-40 md:hidden border-b transition-colors duration-300 ${compactFab ? 'border-purple-400/15 bg-[#24202b]/95 backdrop-blur-xl' : 'border-transparent bg-transparent'}`}
+                className={`fixed inset-x-0 yorumi-mobile-details-header z-40 md:hidden border-b transition-colors duration-200 ${compactFab ? 'border-white/10 bg-[#0e0f14]/95' : 'border-transparent bg-transparent'}`}
             >
                 <div className="flex h-14 items-center gap-3 px-4">
                     <button type="button" onClick={handleBack} className="grid h-10 w-10 shrink-0 place-items-center text-white/90 transition-colors active:text-white" aria-label="Go back">

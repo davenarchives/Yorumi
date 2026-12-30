@@ -8,6 +8,10 @@ import type { MangaChapter } from '../types/manga';
 import sleepingGif from '../assets/sleeping.gif';
 import { enterImmersiveMode, exitImmersiveMode } from '../platform/immersiveMode';
 import { offlineLibraryCache } from '../services/offlineLibraryCache';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { useAppPrefs } from '../utils/appPrefs';
+import { useMangaDownloads } from '../hooks/useMangaDownloads';
+import { filterMangaChaptersForOffline, isPlayableMangaDownload } from '../utils/offlineFiltering';
 
 export default function MangaReaderPage() {
     const { id, chapter } = useParams<{ title: string; id: string; chapter: string }>();
@@ -101,6 +105,9 @@ export default function MangaReaderPage() {
         return merged;
     })();
 
+    const isOnline = useOnlineStatus();
+    const { downloadedOnly } = useAppPrefs();
+    const { downloads: mangaDownloads } = useMangaDownloads();
     const cachedOfflineChapters = offlineLibraryCache.getMangaChapters([
         id,
         activeManga?.id,
@@ -108,13 +115,28 @@ export default function MangaReaderPage() {
         activeManga?.scraper_id,
     ]);
 
-    const effectiveChapters = mangaChapters.length > 0
+    const baseEffectiveChapters = mangaChapters.length > 0
         ? mangaChapters
         : cachedOfflineChapters.length > 0
             ? cachedOfflineChapters
             : routeChapter
                 ? [routeChapter]
                 : [];
+
+    const effectiveChapters = (!isOnline || downloadedOnly)
+        ? (() => {
+            const normId = String(id || '').trim().replace(/^mk:/i, '');
+            const normTitle = String(activeManga?.title || '').toLowerCase().trim();
+            const matching = mangaDownloads.filter((d) =>
+                isPlayableMangaDownload(d) && (
+                    String(d.mangaId || '').trim().replace(/^mk:/i, '') === normId
+                    || (normTitle && d.mangaTitle.toLowerCase().trim() === normTitle)
+                )
+            );
+            const filtered = filterMangaChaptersForOffline(baseEffectiveChapters, matching);
+            return filtered.length > 0 ? filtered : (routeChapter ? [routeChapter] : []);
+        })()
+        : baseEffectiveChapters;
 
     // Handle chapter navigation - update URL
     const handleLoadChapter = (ch: MangaChapter) => {
@@ -135,7 +157,12 @@ export default function MangaReaderPage() {
             const chapterMatch = ch.title.match(/Chapter\s+(\d+[.]?\d*)/i);
             const chapterNum = chapterMatch ? chapterMatch[1] : '1';
             const nextPath = `/manga/read/${title}/${id}/c${chapterNum}`;
-            if (window.location.pathname !== nextPath) {
+            if (window.location.hash.startsWith('#/')) {
+                const nextHash = `#${nextPath}`;
+                if (window.location.hash !== nextHash) {
+                    window.history.replaceState(window.history.state, '', nextHash);
+                }
+            } else if (window.location.pathname !== nextPath) {
                 window.history.replaceState(window.history.state, '', nextPath);
             }
         }

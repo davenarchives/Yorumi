@@ -211,7 +211,9 @@ export const postJson = async <T>(url: string, data: unknown, headers: Record<st
             const rawText = await tauriFetchPost(url, data, requestHeaders);
             return JSON.parse(rawText) as T;
         } catch (error) {
+            const msg = String(error || '');
             if (error instanceof DOMException && error.name === 'AbortError') throw error;
+            if (msg.includes('HTTP 429')) throw error;
             console.warn(`[Native HTTP] Tauri POST failed for ${url}; falling back to fetch.`, error);
         }
     }

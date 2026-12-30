@@ -1,8 +1,8 @@
-import { useRef, useEffect, useState, useCallback } from 'react';
+import { memo, useRef, useEffect, useState, useCallback } from 'react';
 import type { MangaPage, MangaChapter } from '../../../../types/manga';
 import sleepingGif from '../../../../assets/sleeping.gif';
 import { createLocalMediaProxyUrl } from '../../../../platform/localMediaProxy';
-import { isTauri } from '../../../../platform/runtime';
+import { isNativeMobile, isTauri } from '../../../../platform/runtime';
 
 export type MangaReadingMode =
     | 'default'
@@ -11,6 +11,19 @@ export type MangaReadingMode =
     | 'paged-vertical'
     | 'longstrip'
     | 'longstrip-gaps';
+
+export interface PageRestoreTarget {
+    chapterUrl: string;
+    pageIndex: number;
+    scrollRatio: number;
+    nonce: number;
+}
+
+export interface PagePositionReport {
+    pageIndex: number;
+    totalPages: number;
+    scrollRatio: number;
+}
 
 interface PageViewerProps {
     pages: MangaPage[];
@@ -23,12 +36,16 @@ interface PageViewerProps {
     pageIndex: number;
     isLoading: boolean;
     isHeaderVisible: boolean;
+    restoreTarget?: PageRestoreTarget | null;
+    onRestoreComplete?: () => void;
+    onPositionChange?: (position: PagePositionReport) => void;
     onScroll: (e: React.UIEvent<HTMLDivElement>) => void;
     onContentClick: () => void;
     onLoadChapter: (chapter: MangaChapter) => void;
     onActiveChapterChange?: (chapter: MangaChapter) => void;
     onFetchChapterPages?: (chapter: MangaChapter) => Promise<MangaPage[]>;
     onPageChange: (index: number) => void;
+    onPageLongPress?: (page: MangaPage, imgElement: HTMLImageElement | null) => void;
 }
 
 interface ChapterSegment {
@@ -43,18 +60,20 @@ const appendRetryParam = (url: string, attempt: number): string => {
     return `${url}${separator}_retry=${attempt}`;
 };
 
-function MangaPageImage({
+const MangaPageImage = memo(function MangaPageImage({
     src,
     pageNumber,
     className,
     style,
     eager = false,
+    onLongPress,
 }: {
     src: string;
     pageNumber: number;
     className: string;
     style?: React.CSSProperties;
     eager?: boolean;
+    onLongPress?: (resolvedSrc: string, imgEl: HTMLImageElement | null) => void;
 }) {
     const [activeSrc, setActiveSrc] = useState(src);
     const [retryCount, setRetryCount] = useState(0);
@@ -62,6 +81,17 @@ function MangaPageImage({
     const [failed, setFailed] = useState(false);
     const imgRef = useRef<HTMLImageElement | null>(null);
     const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
+    const longPressTriggeredRef = useRef(false);
+
+    const cancelLongPress = useCallback(() => {
+        if (longPressTimerRef.current) {
+            clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = null;
+        }
+        touchOriginRef.current = null;
+    }, []);
 
     useEffect(() => {
         if (retryTimerRef.current) {
@@ -89,6 +119,7 @@ function MangaPageImage({
 
     useEffect(() => () => {
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+        if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
     }, []);
 
     const handleError = useCallback(() => {
@@ -106,7 +137,7 @@ function MangaPageImage({
 
         retryTimerRef.current = setTimeout(() => {
             retryTimerRef.current = null;
-            if (isTauri() && isDirectRemote && nextAttempt === 1) {
+            if ((isTauri() || isNativeMobile()) && isDirectRemote && nextAttempt === 1) {
                 void createLocalMediaProxyUrl(src, '').then((proxied) => {
                     setActiveSrc(appendRetryParam(proxied, nextAttempt));
                 });
@@ -152,11 +183,53 @@ function MangaPageImage({
                 src={activeSrc}
                 alt={`Page ${pageNumber}`}
                 referrerPolicy="no-referrer"
-                className={`${className} ${loaded ? 'opacity-100' : 'opacity-0'}`}
-                style={style}
+                className={`${className} ${loaded ? 'opacity-100' : 'opacity-0'} select-none`}
+                style={{ ...style, WebkitTouchCallout: 'none' }}
                 loading={eager ? 'eager' : 'lazy'}
                 decoding="async"
                 fetchPriority={eager ? 'high' : 'auto'}
+                draggable={false}
+                onTouchStart={(e) => {
+                    if (!onLongPress || e.touches.length !== 1) {
+                        cancelLongPress();
+                        return;
+                    }
+                    const t = e.touches[0];
+                    touchOriginRef.current = { x: t.clientX, y: t.clientY };
+                    longPressTriggeredRef.current = false;
+                    cancelLongPress();
+                    touchOriginRef.current = { x: t.clientX, y: t.clientY };
+                    longPressTimerRef.current = setTimeout(() => {
+                        longPressTimerRef.current = null;
+                        longPressTriggeredRef.current = true;
+                        onLongPress(activeSrc, imgRef.current);
+                    }, 480);
+                }}
+                onTouchMove={(e) => {
+                    const origin = touchOriginRef.current;
+                    if (!origin || e.touches.length !== 1) {
+                        cancelLongPress();
+                        return;
+                    }
+                    const t = e.touches[0];
+                    if (Math.hypot(t.clientX - origin.x, t.clientY - origin.y) > 10) {
+                        cancelLongPress();
+                    }
+                }}
+                onTouchEnd={() => cancelLongPress()}
+                onTouchCancel={() => cancelLongPress()}
+                onClick={(e) => {
+                    if (longPressTriggeredRef.current) {
+                        e.stopPropagation();
+                        longPressTriggeredRef.current = false;
+                    }
+                }}
+                onContextMenu={(e) => {
+                    if (!onLongPress) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onLongPress(activeSrc, imgRef.current);
+                }}
                 onLoad={() => {
                     setLoaded(true);
                     setFailed(false);
@@ -165,7 +238,7 @@ function MangaPageImage({
             />
         </>
     );
-}
+});
 
 export default function PageViewer({
     pages,
@@ -178,12 +251,16 @@ export default function PageViewer({
     pageIndex,
     isLoading,
     isHeaderVisible: _isHeaderVisible,
+    restoreTarget = null,
+    onRestoreComplete,
+    onPositionChange,
     onScroll,
     onContentClick,
     onLoadChapter,
     onActiveChapterChange,
     onFetchChapterPages,
     onPageChange,
+    onPageLongPress,
 }: PageViewerProps) {
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const pagedContainerRef = useRef<HTMLDivElement>(null);
@@ -192,6 +269,9 @@ export default function PageViewer({
     const appendingRef = useRef<string | null>(null);
     const pageTrackerRafRef = useRef<number | null>(null);
     const pagedScrollRafRef = useRef<number | null>(null);
+    const restoredNonceRef = useRef<number | null>(null);
+    const isProgrammaticRestoreRef = useRef(false);
+    const userInteractedRef = useRef(false);
     const [segments, setSegments] = useState<ChapterSegment[]>(() =>
         currentChapter ? [{ chapter: currentChapter, pages }] : []
     );
@@ -220,14 +300,15 @@ export default function PageViewer({
                 }
                 return prev;
             }
-            // Explicit jump to a new chapter outside the stream: reset stream and scroll to top
+            // Explicit jump to a new chapter outside the stream: reset stream
             appendingRef.current = null;
-            if (scrollContainerRef.current) {
+            const willRestoreThisChapter = Boolean(restoreTarget && restoreTarget.chapterUrl === currentChapter.url);
+            if (!willRestoreThisChapter && scrollContainerRef.current) {
                 scrollContainerRef.current.scrollTop = 0;
             }
             return [{ chapter: currentChapter, pages }];
         });
-    }, [currentChapter, pages]);
+    }, [currentChapter, pages, restoreTarget]);
 
     const lastSegment = segments[segments.length - 1] || null;
     const tailNextChapter = lastSegment ? getNextChapterFor(lastSegment.chapter) : nextChapter;
@@ -379,28 +460,139 @@ export default function PageViewer({
         }
     };
 
-    // Reset paged scroll position to Page 1 when chapter or reading mode changes
+    // Restore saved reading position (paged OR longstrip) once pages and layout dimensions are ready.
+    // Re-anchors briefly in longstrip while earlier images finish decoding so there is no jump to page 1.
+    useEffect(() => {
+        if (!restoreTarget || !currentChapter || restoreTarget.chapterUrl !== currentChapter.url) return;
+        if (isLoading || pages.length === 0) return;
+        if (restoredNonceRef.current === restoreTarget.nonce) return;
+
+        const targetIdx = Math.max(0, Math.min(pages.length - 1, restoreTarget.pageIndex));
+        const ratio = Math.max(0, Math.min(1, restoreTarget.scrollRatio || 0));
+
+        if (!isLongstripMode) {
+            const el = pagedContainerRef.current;
+            if (!el) return;
+            const size = isPagedVertical ? el.clientHeight : el.clientWidth;
+            if (size <= 0) return;
+
+            restoredNonceRef.current = restoreTarget.nonce;
+            isProgrammaticRestoreRef.current = true;
+            onPageChange(targetIdx);
+            scrollToPagedIndex(targetIdx, 'auto');
+            window.requestAnimationFrame(() => {
+                scrollToPagedIndex(targetIdx, 'auto');
+                isProgrammaticRestoreRef.current = false;
+                onRestoreComplete?.();
+            });
+            return;
+        }
+
+        const root = scrollContainerRef.current;
+        if (!root) return;
+
+        restoredNonceRef.current = restoreTarget.nonce;
+        userInteractedRef.current = false;
+        isProgrammaticRestoreRef.current = true;
+
+        const applyLongstripAnchor = () => {
+            if (userInteractedRef.current) return;
+            const targetNode = root.querySelector<HTMLElement>(
+                `[data-chapter-url="${CSS.escape(currentChapter.url)}"] [data-reader-page="${targetIdx + 1}"]`
+            ) || root.querySelector<HTMLElement>(`[data-reader-page="${targetIdx + 1}"]`);
+            if (!targetNode) return;
+            const rootRect = root.getBoundingClientRect();
+            const nodeRect = targetNode.getBoundingClientRect();
+            const nodeTopInScroll = root.scrollTop + (nodeRect.top - rootRect.top);
+            const targetScrollTop = Math.max(0, Math.round(nodeTopInScroll + nodeRect.height * ratio));
+            root.scrollTop = targetScrollTop;
+            setLongstripPageIndicator({ current: targetIdx + 1, total: pages.length });
+        };
+
+        const cancelOnUserInput = () => {
+            userInteractedRef.current = true;
+        };
+        root.addEventListener('touchstart', cancelOnUserInput, { passive: true, once: true });
+        root.addEventListener('wheel', cancelOnUserInput, { passive: true, once: true });
+        root.addEventListener('pointerdown', cancelOnUserInput, { passive: true, once: true });
+
+        onPageChange(targetIdx);
+        applyLongstripAnchor();
+
+        let resizeObserver: ResizeObserver | null = null;
+        if (typeof ResizeObserver !== 'undefined') {
+            const chapterEl = segmentRefs.current.get(currentChapter.url);
+            if (chapterEl) {
+                resizeObserver = new ResizeObserver(() => {
+                    if (!userInteractedRef.current && isProgrammaticRestoreRef.current) {
+                        applyLongstripAnchor();
+                    }
+                });
+                resizeObserver.observe(chapterEl);
+            }
+        }
+
+        const raf1 = window.requestAnimationFrame(applyLongstripAnchor);
+        const t1 = window.setTimeout(applyLongstripAnchor, 180);
+        const t2 = window.setTimeout(applyLongstripAnchor, 520);
+        const tDone = window.setTimeout(() => {
+            applyLongstripAnchor();
+            isProgrammaticRestoreRef.current = false;
+            resizeObserver?.disconnect();
+            resizeObserver = null;
+            onRestoreComplete?.();
+        }, 900);
+
+        return () => {
+            window.cancelAnimationFrame(raf1);
+            window.clearTimeout(t1);
+            window.clearTimeout(t2);
+            window.clearTimeout(tDone);
+            resizeObserver?.disconnect();
+            root.removeEventListener('touchstart', cancelOnUserInput);
+            root.removeEventListener('wheel', cancelOnUserInput);
+            root.removeEventListener('pointerdown', cancelOnUserInput);
+        };
+    }, [
+        currentChapter,
+        isLoading,
+        isLongstripMode,
+        isPagedVertical,
+        onPageChange,
+        onRestoreComplete,
+        pages.length,
+        restoreTarget,
+        scrollToPagedIndex,
+    ]);
+
+    // Sync paged scroll position to current pageIndex when reading mode changes (only reset to 0 if no restoreTarget)
     useEffect(() => {
         if (isLongstripMode) return;
+        const willRestore = Boolean(restoreTarget && currentChapter && restoreTarget.chapterUrl === currentChapter.url);
+        if (willRestore) return;
         const el = pagedContainerRef.current;
         if (el) {
-            el.scrollTo({ left: 0, top: 0, behavior: 'auto' });
+            scrollToPagedIndex(Math.max(0, Math.min(pages.length - 1, pageIndex)), 'auto');
         }
-    }, [currentChapter?.url, readingMode, isLongstripMode]);
+    }, [currentChapter, readingMode, isLongstripMode, restoreTarget, pages.length, pageIndex, scrollToPagedIndex]);
 
     const handlePagedScroll = (e: React.UIEvent<HTMLDivElement>) => {
         onScroll(e);
+        if (isProgrammaticRestoreRef.current) return;
         if (pagedScrollRafRef.current !== null) return;
         const el = e.currentTarget;
         pagedScrollRafRef.current = requestAnimationFrame(() => {
             pagedScrollRafRef.current = null;
-            if (!el) return;
+            if (!el || isProgrammaticRestoreRef.current) return;
             const size = isPagedVertical ? el.clientHeight : el.clientWidth;
             if (size <= 0) return;
             const rawPos = isPagedVertical ? el.scrollTop : Math.abs(el.scrollLeft);
             const idx = Math.round(rawPos / size);
-            if (idx >= 0 && idx < pages.length && idx !== pageIndex) {
-                onPageChange(idx);
+            if (idx >= 0 && idx < pages.length) {
+                if (idx !== pageIndex) {
+                    onPageChange(idx);
+                }
+                onPositionChange?.({ pageIndex: idx, totalPages: pages.length, scrollRatio: 0 });
             }
         });
     };
@@ -429,9 +621,9 @@ export default function PageViewer({
 
     const updateVisiblePageIndicator = useCallback(() => {
         const root = scrollContainerRef.current;
-        if (!root || !isLongstripMode) return;
+        if (!root || !isLongstripMode || isProgrammaticRestoreRef.current) return;
         const rootRect = root.getBoundingClientRect();
-        const probeY = rootRect.top + rootRect.height * 0.5;
+        const probeY = rootRect.top + rootRect.height * 0.35;
         const pageNodes = root.querySelectorAll<HTMLElement>('[data-reader-page]');
         for (let i = 0; i < pageNodes.length; i += 1) {
             const rect = pageNodes[i].getBoundingClientRect();
@@ -439,14 +631,21 @@ export default function PageViewer({
                 const current = Number(pageNodes[i].dataset.readerPage || 0);
                 const total = Number(pageNodes[i].dataset.readerTotal || 0);
                 if (current > 0 && total > 0) {
+                    const ratio = Math.max(0, Math.min(1, (rootRect.top - rect.top) / Math.max(1, rect.height)));
                     setLongstripPageIndicator((prev) =>
                         prev && prev.current === current && prev.total === total ? prev : { current, total }
                     );
+                    onPageChange(current - 1);
+                    onPositionChange?.({
+                        pageIndex: current - 1,
+                        totalPages: total,
+                        scrollRatio: Number(ratio.toFixed(3)),
+                    });
                 }
                 return;
             }
         }
-    }, [isLongstripMode]);
+    }, [isLongstripMode, onPageChange, onPositionChange]);
 
     // Initialize indicator when first segment loads
     useEffect(() => {
@@ -527,6 +726,12 @@ export default function PageViewer({
                                                         className="transition-opacity duration-100 block shadow-2xl"
                                                         style={{ width: `${zoomLevel}%`, maxWidth: '100%' }}
                                                         eager={index < 5}
+                                                        onLongPress={
+                                                            onPageLongPress
+                                                                ? (resolvedSrc, imgEl) =>
+                                                                    onPageLongPress({ ...page, imageUrl: resolvedSrc }, imgEl)
+                                                                : undefined
+                                                        }
                                                     />
                                                 </div>
                                             ))
@@ -612,6 +817,12 @@ export default function PageViewer({
                                             className="max-h-full max-w-full object-contain shadow-2xl transition-opacity duration-150"
                                             style={{ transform: `scale(${zoomLevel / 100})` }}
                                             eager={isNearActive}
+                                            onLongPress={
+                                                onPageLongPress
+                                                    ? (resolvedSrc, imgEl) =>
+                                                        onPageLongPress({ ...page, imageUrl: resolvedSrc }, imgEl)
+                                                    : undefined
+                                            }
                                         />
                                     </div>
                                 );

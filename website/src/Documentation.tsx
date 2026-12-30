@@ -95,6 +95,7 @@ const DOC_SECTIONS: DocSection[] = [
     title: 'Changelogs',
     lede: 'Track Yorumi releases, new features, and fixes across desktop, Android and iOS.',
     subsections: [
+      { id: 'release-v5-1-2', label: 'v5.1.2' },
       { id: 'release-v5-1-1', label: 'v5.1.1' },
       { id: 'release-v5-1-0', label: 'v5.1.0' },
       { id: 'release-v5-0-9', label: 'v5.0.9' },
@@ -112,6 +113,23 @@ const DOC_SECTIONS: DocSection[] = [
 ];
 
 const CHANGELOG_ENTRIES = [
+  {
+    id: 'release-v5-1-2',
+    version: 'v5.1.2',
+    date: 'December 30, 2026',
+    summary: 'Faster unified search, native Android Picture-in-Picture, long-press manga page & panel saving, exact Resume position, strict offline filtering, instant poster loading, and Discord + Yorumi Account sign-in.',
+    highlights: [
+      { title: 'Faster unified search', body: 'Anime, Manga, and Light Novel search now fires one lean abortable AniList query (~300–600ms) with instant cached/local previews, automatic alias and acronym matching (aot, jjk, opm, orv, tensura, cote), punctuation tolerance, and a fast MangaDex fallback whenever AniList rate-limits.' },
+      { title: 'Exact Resume reading', body: 'Resuming a manga, manhwa, manhua, or light novel returns to the exact chapter, page, and mid-page scroll position instead of resetting to page 1. Progress flushes reliably when navigating back, backgrounding, or closing the reader.' },
+      { title: 'Save manga pages & panels', body: 'Long-press any manga page to save the full-resolution image directly to Pictures/Yorumi, crop and save a single selected panel at original resolution, or share it immediately.' },
+      { title: 'Native Android Picture-in-Picture', body: 'Keep watching in a floating window with native Play/Pause controls, proper aspect ratio, and seamless full-bleed playback when leaving Yorumi. Toggle PiP in Settings → Playback or from player settings.' },
+      { title: 'Subtitle preferences & player sheet', body: 'Set your default subtitle language across 18 languages or Off in Settings → Playback, and adjust subtitle size, vertical position, background opacity, and bold weight live inside the unified player Subtitles sheet.' },
+      { title: 'Strict offline downloaded-only view', body: 'When offline (or when Downloaded only is enabled), Library, Continue Watching, Details episode/chapter lists, and Readers show only completed playable downloads (e.g. only downloaded chapters 1, 3, and 5) without touching your saved lists.' },
+      { title: 'Instant seamless posters', body: 'Fixed HTTP 403 broken MangaKatana and scraper covers on Android and desktop, added HTTP/2 multiplexing and a 48 MB Rust in-memory image cache with singleflight deduplication, preconnected image CDNs, and eliminated online blob-swap flashes.' },
+      { title: 'Long-press anime trailer peek', body: 'Long-press any anime card on mobile (or right-click on desktop) to preview its trailer inline with quick Details, Watchlist, and Favorites actions.' },
+      { title: 'Settings Account & Discord Sign-In', body: 'Sign in with Discord directly from Settings with persistent OAuth state that survives Android app switching and resumes immediately on return, alongside Yorumi email/password accounts (requires backend deploy).' },
+    ],
+  },
   {
     id: 'release-v5-1-1',
     version: 'v5.1.1',

@@ -127,10 +127,11 @@ export default function MangaFormatPage() {
                 ) : (
                     <>
                         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5">
-                            {mangaList.map((item) => (
+                            {mangaList.map((item, index) => (
                                 <MangaCard
                                     key={item.id || item.mal_id}
                                     manga={item}
+                                    priority={index < 6}
                                     onClick={() => handleMangaClick(item)}
                                 />
                             ))}

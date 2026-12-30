@@ -1,5 +1,5 @@
 import { getHomeSeason } from '../utils/animeSeason';
-import { createContext, useContext, useState, useRef, useEffect, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState, useRef, useEffect, type ReactNode } from 'react';
 import type { Anime, Episode } from '../types/anime';
 import { animeService } from '../services/animeService';
 import { useContinueWatching } from '../hooks/useContinueWatching';
@@ -96,7 +96,12 @@ interface AnimeContextType {
     toggleEpisodeComplete: (episodeKey: number | string) => void;
 }
 
+interface AnimeActionsContextType {
+    fetchHomeData: (forceRefresh?: boolean) => Promise<void>;
+}
+
 const AnimeContext = createContext<AnimeContextType | undefined>(undefined);
+const AnimeActionsContext = createContext<AnimeActionsContextType | undefined>(undefined);
 
 export function AnimeProvider({ children }: { children: ReactNode }) {
     const { continueWatchingList, saveProgress, removeFromHistory } = useContinueWatching();
@@ -1975,7 +1980,20 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
         fetchViewAll('latest', viewAllPagination.current_page + 1, true);
     };
 
+    const fetchHomeDataRef = useRef(fetchHomeData);
+    fetchHomeDataRef.current = fetchHomeData;
+
+    const stableFetchHomeData = useCallback(
+        (forceRefresh?: boolean) => fetchHomeDataRef.current(forceRefresh),
+        []
+    );
+    const actionsValue = useMemo<AnimeActionsContextType>(
+        () => ({ fetchHomeData: stableFetchHomeData }),
+        [stableFetchHomeData]
+    );
+
     return (
+        <AnimeActionsContext.Provider value={actionsValue}>
         <AnimeContext.Provider value={{
             topAnime, spotlightAnime, latestUpdates, trendingAnime, popularSeason, popularMonth, topTenToday, topTenWeek, topTenMonth,
             topRatedAnime, animeMovies, upcomingAnime, airingAnime, selectedAnime,
@@ -1991,8 +2009,17 @@ export function AnimeProvider({ children }: { children: ReactNode }) {
         }}>
             {children}
         </AnimeContext.Provider>
+        </AnimeActionsContext.Provider>
     );
 }
+
+export const useAnimeActions = () => {
+    const context = useContext(AnimeActionsContext);
+    if (context === undefined) {
+        throw new Error('useAnimeActions must be used within an AnimeProvider');
+    }
+    return context;
+};
 
 export const useAnime = () => {
     const context = useContext(AnimeContext);

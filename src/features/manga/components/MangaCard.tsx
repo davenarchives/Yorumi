@@ -16,9 +16,10 @@ interface MangaCardProps {
     onToggleList?: (manga: Manga) => void;
     disableTilt?: boolean;
     rank?: number;
+    priority?: boolean;
 }
 
-const MangaCard: React.FC<MangaCardProps> = ({ manga, onClick, onMouseEnter, inList, onToggleList, disableTilt = false, rank }) => {
+const MangaCard: React.FC<MangaCardProps> = ({ manga, onClick, onMouseEnter, inList, onToggleList, disableTilt = false, rank, priority = false }) => {
     const { language } = useTitleLanguage();
     const { isInReadList, addToReadList, removeFromReadList } = useReadList();
     const cardRef = React.useRef<HTMLDivElement>(null);
@@ -104,6 +105,7 @@ const MangaCard: React.FC<MangaCardProps> = ({ manga, onClick, onMouseEnter, inL
                     badge={chapterBadge(manga.chapters, manga.status)}
                     rank={rank}
                     inList={effectiveInList}
+                    priority={priority}
                     onToggleList={handleToggleList}
                 />
             </div>
@@ -119,4 +121,4 @@ const MangaCard: React.FC<MangaCardProps> = ({ manga, onClick, onMouseEnter, inL
     );
 };
 
-export default MangaCard;
+export default React.memo(MangaCard);

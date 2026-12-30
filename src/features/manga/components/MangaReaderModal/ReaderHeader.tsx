@@ -58,11 +58,11 @@ export default function ReaderHeader({
                         />
                     )}
 
-                    <div className="flex flex-col min-w-0 justify-center">
-                        <h1 className="text-sm font-bold text-white break-words leading-tight">
+                    <div className="flex flex-col min-w-0 flex-1 justify-center">
+                        <h1 className="text-sm font-bold text-white truncate leading-tight">
                             {mangaTitle}
                         </h1>
-                        <span className="text-xs text-gray-400 break-words leading-snug">
+                        <span className="text-xs text-gray-400 truncate leading-snug">
                             {currentChapter ? currentChapter.title : 'Reading'}
                         </span>
                     </div>

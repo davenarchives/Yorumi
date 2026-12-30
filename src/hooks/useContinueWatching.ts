@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import { episodeMetadataService, type AnimeMetadataPayload } from '../services/episodeMetadataService';
 import { cacheImage } from '../services/offlineImageCache';
 import { storage, type WatchProgress } from '../utils/storage';
@@ -10,18 +10,46 @@ interface PlaybackProgress {
     durationSeconds?: number;
 }
 
+let watchHistoryCache: { rawKey: string; items: WatchProgress[] } | null = null;
+const getRawWatchHistoryKey = () => {
+    try {
+        const vault = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('_yrm_vlt_s') === 'unlocked';
+        const storageKey = vault ? 'yorumi_vault_continue_watching' : 'yorumi_continue_watching';
+        return `${storageKey}:${localStorage.getItem(storageKey) ?? ''}`;
+    } catch {
+        return '';
+    }
+};
+const getWatchHistorySnapshot = (): WatchProgress[] => {
+    const rawKey = getRawWatchHistoryKey();
+    if (watchHistoryCache && watchHistoryCache.rawKey === rawKey) {
+        return watchHistoryCache.items;
+    }
+    const items = storage.getContinueWatching();
+    watchHistoryCache = { rawKey, items };
+    return items;
+};
+const subscribeWatchHistory = (listener: () => void) => {
+    const handle = () => {
+        if (!watchHistoryCache || watchHistoryCache.rawKey !== getRawWatchHistoryKey()) {
+            listener();
+        }
+    };
+    window.addEventListener('yorumi-storage-updated', handle);
+    window.addEventListener('yorumi-offline-history-restored', handle);
+    return () => {
+        window.removeEventListener('yorumi-storage-updated', handle);
+        window.removeEventListener('yorumi-offline-history-restored', handle);
+    };
+};
+
 // Details and Spotlight only need local history, without episode metadata requests.
 export function useWatchHistory() {
-    const [continueWatchingList, setContinueWatchingList] = useState<WatchProgress[]>(() => storage.getContinueWatching());
-    const reload = useCallback(() => {
-        setContinueWatchingList(storage.getContinueWatching());
-    }, []);
-
-    useEffect(() => {
-        window.addEventListener('yorumi-storage-updated', reload);
-        return () => window.removeEventListener('yorumi-storage-updated', reload);
-    }, [reload]);
-
+    const continueWatchingList = useSyncExternalStore(
+        subscribeWatchHistory,
+        getWatchHistorySnapshot,
+        getWatchHistorySnapshot
+    );
     return { continueWatchingList };
 }
 
@@ -38,20 +66,38 @@ export function useContinueWatching() {
     const { recordActivity } = useActivityHistory();
     const { continueWatchingList } = useWatchHistory();
     const [episodeMetadata, setEpisodeMetadata] = useState<Record<string, AnimeMetadataPayload>>({});
+    const requestedMetaKeysRef = useRef<Set<string>>(new Set());
 
     useEffect(() => {
         if (typeof navigator !== 'undefined' && !navigator.onLine) return;
         let active = true;
+        const pending: Array<{ key: string; promise: Promise<AnimeMetadataPayload | null> }> = [];
         for (const item of continueWatchingList) {
             const legacyMalId = !item.anilistId && !item.malId && /^\d+$/.test(item.animeId) ? Number(item.animeId) : undefined;
             const anilistId = item.anilistId;
             const malId = item.malId || legacyMalId;
             if (!anilistId && !malId) continue;
             const key = `${item.animeId}:${item.episodeNumber}`;
-            void episodeMetadataService.getEpisodeMetadata(anilistId, malId).then((data) => {
-                if (active && data) setEpisodeMetadata((current) => ({ ...current, [key]: data }));
-            });
+            if (requestedMetaKeysRef.current.has(key)) continue;
+            requestedMetaKeysRef.current.add(key);
+            pending.push({ key, promise: episodeMetadataService.getEpisodeMetadata(anilistId, malId).catch(() => null) });
         }
+        if (pending.length === 0) return;
+
+        void Promise.all(pending.map(async ({ key, promise }) => ({ key, data: await promise }))).then((results) => {
+            if (!active) return;
+            const patch: Record<string, AnimeMetadataPayload> = {};
+            let hasUpdates = false;
+            for (const { key, data } of results) {
+                if (data) {
+                    patch[key] = data;
+                    hasUpdates = true;
+                }
+            }
+            if (hasUpdates) {
+                setEpisodeMetadata((current) => ({ ...current, ...patch }));
+            }
+        });
         return () => { active = false; };
     }, [continueWatchingList]);
 

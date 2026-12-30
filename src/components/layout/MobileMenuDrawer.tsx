@@ -156,6 +156,10 @@ export default function MobileMenuDrawer({
 
     useEffect(() => {
         if (isOpen) {
+            if (reopenWithoutAnimation) {
+                shouldSkipOpenAnimRef.current = true;
+                reopenWithoutAnimation = false;
+            }
             setRendered(true);
             dragXRef.current = 0;
             if (shouldSkipOpenAnimRef.current) {
@@ -185,9 +189,21 @@ export default function MobileMenuDrawer({
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') onClose();
         };
+        const onNativeBack = (e: Event) => {
+            e.stopImmediatePropagation();
+            if (activeSubpage) {
+                closeDesktopSubpage();
+            } else {
+                onClose();
+            }
+        };
         document.addEventListener('keydown', onKeyDown);
-        return () => document.removeEventListener('keydown', onKeyDown);
-    }, [isOpen, onClose]);
+        window.addEventListener('yorumi-native-back', onNativeBack, true);
+        return () => {
+            document.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('yorumi-native-back', onNativeBack, true);
+        };
+    }, [activeSubpage, isOpen, onClose]);
 
     const isDesktopViewport = typeof window !== 'undefined' && window.innerWidth >= 768;
 

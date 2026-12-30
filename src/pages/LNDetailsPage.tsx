@@ -15,6 +15,9 @@ import { slugify } from '../utils/slugify';
 import { Play, Download, FolderOpen, ArrowLeft, ArrowUpDown, Grid2X2, List } from 'lucide-react';
 import { useChapterViewMode, type ChapterViewMode } from '../components/ui/ChapterViewToggle';
 import { useLNDownloads } from '../hooks/useLNDownloads';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { useAppPrefs } from '../utils/appPrefs';
+import { filterLNChaptersForOffline, isPlayableLNDownload } from '../utils/offlineFiltering';
 import { downloadService } from '../services/downloadService';
 import DownloadActionButton from '../components/ui/DownloadActionButton';
 import ReadingDetailsHero from '../features/reading/components/ReadingDetailsHero';
@@ -132,10 +135,10 @@ const LNChapterList = ({
                         const progress = getDownloadProgress(novelId, ch.id);
                         const isDownloading = progress?.status === 'queued' || progress?.status === 'downloading';
 
-                        const titleMatch = ch.title.match(/^(Arc\s+\d+[\sâ€“â€”,-]*(?:Chapter\s*)?[\d.]+|Vol(?:ume)?\s*[\d.]+\s*(?:Chapter\s*)?[\d.]+|Chapter\s+[\d.]+|Ch\.\s*[\d.]+)(?:\s*[:â€“â€”,-]\s*["'Â«]?(.*?)["'Â»]?)?$/i);
-                        const mainStr = titleMatch ? titleMatch[1].trim() : ch.title.split(/[:â€“â€”]/)[0].trim();
-                        const subMatch = titleMatch ? titleMatch[2] : (ch.title.includes(':') || ch.title.includes('â€“') ? ch.title.split(/[:â€“â€”]/).slice(1).join(' ').trim() : '');
-                        const subtitleStr = subMatch ? subMatch.replace(/^["'Â«]|["'Â»]$/g, '').trim() : '';
+                        const titleMatch = ch.title.match(/^(Arc\s+\d+[\s–—,-]*(?:Chapter\s*)?[\d.]+|Vol(?:ume)?\s*[\d.]+\s*(?:Chapter\s*)?[\d.]+|Chapter\s+[\d.]+|Ch\.\s*[\d.]+)(?:\s*[:–—,-]\s*["'«]?(.*?)["'»]?)?$/i);
+                        const mainStr = titleMatch ? titleMatch[1].trim() : ch.title.split(/[:–—]/)[0].trim();
+                        const subMatch = titleMatch ? titleMatch[2] : (ch.title.includes(':') || ch.title.includes('–') || ch.title.includes('—') ? ch.title.split(/[:–—]/).slice(1).join(' ').trim() : '');
+                        const subtitleStr = subMatch ? subMatch.replace(/^["'«]|["'»]$/g, '').trim() : '';
 
                         return (
                             <div
@@ -197,10 +200,10 @@ const LNChapterList = ({
                         const progress = getDownloadProgress(novelId, ch.id);
                         const isDownloading = progress?.status === 'queued' || progress?.status === 'downloading';
 
-                        const titleMatch = ch.title.match(/^(Arc\s+\d+[\sâ€“â€”,-]*(?:Chapter\s*)?[\d.]+|Vol(?:ume)?\s*[\d.]+\s*(?:Chapter\s*)?[\d.]+|Chapter\s+[\d.]+|Ch\.\s*[\d.]+)(?:\s*[:â€“â€”,-]\s*["'Â«]?(.*?)["'Â»]?)?$/i);
-                        const mainStr = titleMatch ? titleMatch[1].trim() : ch.title.split(/[:â€“â€”]/)[0].trim();
-                        const subMatch = titleMatch ? titleMatch[2] : (ch.title.includes(':') || ch.title.includes('â€“') ? ch.title.split(/[:â€“â€”]/).slice(1).join(' ').trim() : '');
-                        const subtitleStr = subMatch ? subMatch.replace(/^["'Â«]|["'Â»]$/g, '').trim() : '';
+                        const titleMatch = ch.title.match(/^(Arc\s+\d+[\s–—,-]*(?:Chapter\s*)?[\d.]+|Vol(?:ume)?\s*[\d.]+\s*(?:Chapter\s*)?[\d.]+|Chapter\s+[\d.]+|Ch\.\s*[\d.]+)(?:\s*[:–—,-]\s*["'«]?(.*?)["'»]?)?$/i);
+                        const mainStr = titleMatch ? titleMatch[1].trim() : ch.title.split(/[:–—]/)[0].trim();
+                        const subMatch = titleMatch ? titleMatch[2] : (ch.title.includes(':') || ch.title.includes('–') || ch.title.includes('—') ? ch.title.split(/[:–—]/).slice(1).join(' ').trim() : '');
+                        const subtitleStr = subMatch ? subMatch.replace(/^["'«]|["'»]$/g, '').trim() : '';
 
                         return (
                             <div
@@ -218,7 +221,7 @@ const LNChapterList = ({
                                             <span>{ch.releaseDate || 'Recent'}</span>
                                             {author && (
                                                 <>
-                                                    <span>â€¢</span>
+                                                    <span>&bull;</span>
                                                     <span className="truncate max-w-[140px] sm:max-w-[220px]">
                                                         {author}
                                                     </span>
@@ -476,10 +479,14 @@ export default function LNDetailsPage() {
         };
     }, [id, routeLN, chapterRetry, sourceChoice]);
 
+    const isOnline = useOnlineStatus();
+    const { downloadedOnly } = useAppPrefs();
+    const isFromDownloads = Boolean((location.state as { fromDownloads?: boolean } | null)?.fromDownloads);
     const matchingLNDownloads = useMemo(() => {
         if (!id && !serverLN) return [];
         const targetTitle = (serverLN?.title || routeLN?.title || '').toLowerCase().trim();
         return lnDownloads.filter((d) => {
+            if (!isPlayableLNDownload(d)) return false;
             if (String(d.novelId) === String(id)) return true;
             if (targetTitle && d.novelTitle.toLowerCase().trim() === targetTitle) return true;
             return false;
@@ -567,11 +574,14 @@ export default function LNDetailsPage() {
         }
     }, [chapters, id, ln?.id, ln?.scraper_id]);
 
-    const effectiveChapters = chapters.length > 0
+    const baseChapters = chapters.length > 0
         ? chapters
         : cachedOfflineLNChapters.length > 0
             ? cachedOfflineLNChapters
             : downloadedLNChapters;
+    const effectiveChapters = (!isOnline || isFromDownloads || downloadedOnly)
+        ? filterLNChaptersForOffline(baseChapters, matchingLNDownloads)
+        : baseChapters;
 
     const handleDownloadLNByMode = useCallback((mode: BatchDownloadMode) => {
         const novelId = lnId || id || '';
@@ -611,7 +621,7 @@ export default function LNDetailsPage() {
 
     useEffect(() => {
         if (displayTitle) {
-            document.title = `${displayTitle} â€¢ Yorumi`;
+            document.title = `${displayTitle} • Yorumi`;
         }
         return () => {
             document.title = 'Yorumi';
@@ -669,7 +679,7 @@ export default function LNDetailsPage() {
     return (
         <div className="relative min-h-screen overflow-x-hidden bg-[#070707] text-white pb-24 md:pb-16 fade-in animate-in duration-300" style={{ paddingBottom: 'calc(5rem + env(safe-area-inset-bottom, 0px))' }}>
             <div
-                className={`fixed inset-x-0 yorumi-mobile-details-header z-40 md:hidden border-b transition-colors duration-300 ${compactFab ? 'border-purple-400/15 bg-[#24202b]/95 backdrop-blur-xl' : 'border-transparent bg-transparent'}`}
+                className={`fixed inset-x-0 yorumi-mobile-details-header z-40 md:hidden border-b transition-colors duration-200 ${compactFab ? 'border-white/10 bg-[#0e0f14]/95' : 'border-transparent bg-transparent'}`}
             >
                 <div className="flex h-14 items-center gap-3 px-4">
                     <button type="button" onClick={handleBack} className="grid h-10 w-10 shrink-0 place-items-center text-white/90 transition-colors active:text-white" aria-label="Go back">

@@ -19,6 +19,7 @@ import GlobalChatDrawer from '../shared/GlobalChatDrawer';
 import DiscordInviteModal from '../shared/DiscordInviteModal';
 import MobileMenuDrawer, { type DesktopSubpageId, type PendingMenuSubpage } from './MobileMenuDrawer';
 import { useAppPrefs } from '../../utils/appPrefs';
+import PosterImage from '../ui/PosterImage';
 
 const SearchModal = lazy(() => import('../shared/SearchModal'));
 
@@ -335,8 +336,8 @@ export default function Sidebar() {
                                         onMouseLeave={() => setHoveredCard(null)}
                                         className="relative w-11 h-16 shrink-0 focus:outline-none"
                                     >
-                                        <div className="w-full h-full rounded-lg overflow-hidden border-2 border-transparent hover:border-yorumi-accent transition-colors">
-                                            <img src={item.image} alt={item.title} className="w-full h-full object-cover" />
+                                        <div className="w-full h-full rounded-lg overflow-hidden bg-[#14151c] border-2 border-transparent hover:border-yorumi-accent transition-colors">
+                                            <PosterImage src={item.image} alt={item.title} showTitleFallback={false} className="w-full h-full object-cover" />
                                         </div>
                                     </button>
                                 ))}

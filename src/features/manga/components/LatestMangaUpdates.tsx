@@ -61,23 +61,42 @@ export default function LatestMangaUpdates({ onMangaClick }: LatestMangaUpdatesP
         if (!updates.length) return;
         let cancelled = false;
 
+        // Hydrate cached entries immediately in one state update, then fetch uncached in small parallel batches.
+        const initialCached: Record<string, EnhancedMangaPosterMeta> = {};
+        const pending: Array<{ id: string; cleanTitle: string }> = [];
+        for (const item of updates) {
+            const cleanTitle = cleanMangaHotTitle(item.title);
+            if (!cleanTitle) continue;
+            const cached = peekEnhancedMangaMeta(cleanTitle);
+            if (cached) {
+                initialCached[item.id] = cached;
+            } else {
+                pending.push({ id: item.id, cleanTitle });
+            }
+        }
+        if (Object.keys(initialCached).length > 0) {
+            setEnhancedByTitle((prev) => ({ ...prev, ...initialCached }));
+        }
+        if (pending.length === 0) return;
+
         void (async () => {
-            for (const item of updates) {
+            const BATCH = 4;
+            for (let i = 0; i < pending.length; i += BATCH) {
                 if (cancelled) break;
-                const cleanTitle = cleanMangaHotTitle(item.title);
-                if (!cleanTitle) continue;
-
-                const cached = peekEnhancedMangaMeta(cleanTitle);
-                if (cached) {
-                    if (!cancelled) {
-                        setEnhancedByTitle((prev) => ({ ...prev, [item.id]: cached }));
-                    }
-                    continue;
+                const slice = pending.slice(i, i + BATCH);
+                const resolved = await Promise.all(
+                    slice.map(async ({ id, cleanTitle }) => {
+                        const enhanced = await enhanceMangaPosterMeta(cleanTitle).catch(() => null);
+                        return enhanced ? ([id, enhanced] as const) : null;
+                    })
+                );
+                if (cancelled) break;
+                const updatesMap: Record<string, EnhancedMangaPosterMeta> = {};
+                for (const entry of resolved) {
+                    if (entry) updatesMap[entry[0]] = entry[1];
                 }
-
-                const enhanced = await enhanceMangaPosterMeta(cleanTitle);
-                if (enhanced && !cancelled) {
-                    setEnhancedByTitle((prev) => ({ ...prev, [item.id]: enhanced }));
+                if (Object.keys(updatesMap).length > 0) {
+                    setEnhancedByTitle((prev) => ({ ...prev, ...updatesMap }));
                 }
             }
         })();

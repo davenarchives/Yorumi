@@ -24,7 +24,7 @@ import { motion } from 'framer-motion';
 import type { Variants } from 'framer-motion';
 import { DocumentationGuide, type DocTabId } from './Documentation';
 
-const RELEASE_VERSION = '5.1.1';
+const RELEASE_VERSION = '5.1.2';
 const RELEASE_TAG = `v${RELEASE_VERSION}`;
 const RELEASES_URL = 'https://github.com/davenarchives/Yorumi/releases';
 const DOWNLOAD_TAG = RELEASE_TAG;
@@ -1944,7 +1944,7 @@ function App() {
                   What&apos;s new in {RELEASE_TAG}
                 </h2>
                 <p className="text-sm text-yorumi-muted leading-relaxed">
-                  Choose Sub or Dub for playback and downloads, resume from Spotlight or details, and try Chitanda for Japanese light novels.
+                  Faster unified search, native Android Picture-in-Picture, manga page &amp; panel saving, exact page Resume, strict offline downloaded-only filtering, instant poster loading, and reliable Discord sign-in.
                 </p>
               </div>
               <button

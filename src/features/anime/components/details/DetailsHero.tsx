@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Anime } from '../../../../types/anime';
 import { getDisplayImageUrl } from '../../../../utils/image';
 import { tmdbService } from '../../../../services/tmdbService';
+import { isMobileShell } from '../../../../platform/runtime';
 
 interface DetailsHeroProps {
     anime: Anime;
@@ -9,73 +10,137 @@ interface DetailsHeroProps {
 }
 
 export default function DetailsHero({ anime }: DetailsHeroProps) {
-    const poster = anime.images?.jpg?.large_image_url
+    const fallbackPoster = anime.images?.jpg?.large_image_url
         || anime.images?.jpg?.image_url
         || anime.anilist_cover_image
         || '';
 
-    const cachedOriginal = tmdbService.getCachedBackdropForAnime(anime, 'original');
-    const cachedPreview = tmdbService.getCachedBackdropForAnime(anime, 'w780');
+    const animeKey = `${anime.id || ''}:${anime.mal_id || ''}:${anime.tmdbId || ''}:${anime.title || ''}`;
+    const isDesktopViewport = typeof window !== 'undefined' ? window.innerWidth >= 768 : !isMobileShell();
 
-    const [resolvedTmdbState, setResolvedTmdbState] = useState<{ key: string; url: string | null }>({
+    const cachedOriginal = useMemo(
+        () => (isDesktopViewport ? tmdbService.getCachedBackdropForAnime(anime, 'w1280') : null),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [animeKey, isDesktopViewport]
+    );
+    const cachedPreview = useMemo(
+        () => (isDesktopViewport ? tmdbService.getCachedBackdropForAnime(anime, 'w780') : null),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [animeKey, isDesktopViewport]
+    );
+    const cachedTmdbPoster = useMemo(
+        () => (!isDesktopViewport ? tmdbService.getCachedPosterForAnime(anime, 'w780') : null),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [animeKey, isDesktopViewport]
+    );
+
+    const [resolvedBackdropState, setResolvedBackdropState] = useState<{ key: string; url: string | null }>({
         key: '',
         url: null,
     });
-
-    const animeKey = `${anime.id || ''}:${anime.mal_id || ''}:${anime.tmdbId || ''}:${anime.title || ''}`;
+    const [resolvedPosterState, setResolvedPosterState] = useState<{ key: string; url: string | null }>({
+        key: '',
+        url: null,
+    });
+    const [hdLoadedKey, setHdLoadedKey] = useState('');
 
     useEffect(() => {
         let cancelled = false;
-        void tmdbService.getBackdropForAnime(anime, 'original').then((backdrop) => {
-            if (!cancelled && backdrop) {
-                setResolvedTmdbState({ key: animeKey, url: backdrop });
-            }
-        });
+        if (isDesktopViewport) {
+            void tmdbService.getBackdropForAnime(anime, 'w1280').then((backdrop) => {
+                if (!cancelled && backdrop) {
+                    setResolvedBackdropState({ key: animeKey, url: backdrop });
+                }
+            });
+        } else {
+            void tmdbService.getPosterForAnime(anime, 'w780').then((posterUrl) => {
+                if (!cancelled && posterUrl) {
+                    setResolvedPosterState({ key: animeKey, url: posterUrl });
+                }
+            });
+        }
         return () => {
             cancelled = true;
         };
-    }, [anime, animeKey]);
+    }, [anime, animeKey, isDesktopViewport]);
 
-    const tmdbBackdrop = (resolvedTmdbState.key === animeKey ? resolvedTmdbState.url : null) || cachedOriginal;
-    const rawPrimaryBackdrop = tmdbBackdrop || anime.anilist_banner_image || cachedPreview || poster;
+    const tmdbBackdrop = (resolvedBackdropState.key === animeKey ? resolvedBackdropState.url : null) || cachedOriginal;
+    const rawPrimaryBackdrop = tmdbBackdrop || anime.anilist_banner_image || cachedPreview || fallbackPoster;
     const primaryBackdrop = getDisplayImageUrl(rawPrimaryBackdrop);
     const previewBackdrop = cachedPreview ? getDisplayImageUrl(cachedPreview) : null;
 
+    const baseMobilePoster = getDisplayImageUrl(fallbackPoster);
+    const hdMobilePoster = getDisplayImageUrl(
+        (resolvedPosterState.key === animeKey ? resolvedPosterState.url : null) || cachedTmdbPoster
+    );
+    const hdMobileReady = Boolean(hdMobilePoster && hdLoadedKey === `${animeKey}:${hdMobilePoster}`);
+    const hdDesktopReady = Boolean(primaryBackdrop && hdLoadedKey === `${animeKey}:${primaryBackdrop}`);
+
     return (
-        <div 
-            className="pointer-events-none absolute inset-x-0 top-0 z-0 h-screen min-h-[640px] w-full select-none"
-            style={{
-                maskImage: 'linear-gradient(to bottom, #000 0%, #000 35%, rgba(0,0,0,0.75) 58%, rgba(0,0,0,0.32) 74%, rgba(0,0,0,0.08) 88%, transparent 100%)',
-                WebkitMaskImage: 'linear-gradient(to bottom, #000 0%, #000 35%, rgba(0,0,0,0.75) 58%, rgba(0,0,0,0.32) 74%, rgba(0,0,0,0.08) 88%, transparent 100%)',
-            }}
-        >
-            {/* Mobile crisp portrait poster backdrop */}
-            {poster ? (
-                <div
-                    className="md:hidden absolute inset-0 bg-cover bg-top bg-no-repeat"
-                    style={{ backgroundImage: `url(${getDisplayImageUrl(poster)})` }}
+        <div className="spotlight-track-mask pointer-events-none absolute inset-x-0 top-0 z-0 h-screen min-h-[640px] w-full overflow-hidden select-none">
+            {/* Mobile crisp portrait poster backdrop (instant upgraded AniList base + crisp TMDB w780 crossfade) */}
+            {baseMobilePoster ? (
+                <img
+                    src={baseMobilePoster}
+                    alt=""
+                    aria-hidden="true"
+                    loading="eager"
+                    fetchPriority="high"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0'; }}
+                    className="md:hidden absolute inset-0 h-full w-full object-cover object-top"
+                />
+            ) : null}
+            {hdMobilePoster && hdMobilePoster !== baseMobilePoster ? (
+                <img
+                    src={hdMobilePoster}
+                    alt=""
+                    aria-hidden="true"
+                    loading="eager"
+                    fetchPriority="high"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onLoad={() => setHdLoadedKey(`${animeKey}:${hdMobilePoster}`)}
+                    onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0'; }}
+                    className={`md:hidden absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-300 ${hdMobileReady ? 'opacity-100' : 'opacity-0'}`}
                 />
             ) : null}
 
             {/* Desktop instant cached w780 preview layer from home cards so transition has zero flicker */}
             {previewBackdrop && previewBackdrop !== primaryBackdrop && (
-                <div
-                    className="hidden md:block absolute inset-0 bg-cover bg-center bg-no-repeat"
-                    style={{ backgroundImage: `url(${previewBackdrop})` }}
+                <img
+                    src={previewBackdrop}
+                    alt=""
+                    aria-hidden="true"
+                    loading="eager"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0'; }}
+                    className="hidden md:block absolute inset-0 h-full w-full object-cover object-center"
                 />
             )}
 
             {primaryBackdrop ? (
-                <div
-                    className="hidden md:block absolute inset-0 bg-cover bg-center bg-no-repeat"
-                    style={{ backgroundImage: `url(${primaryBackdrop})` }}
+                <img
+                    src={primaryBackdrop}
+                    alt=""
+                    aria-hidden="true"
+                    loading="eager"
+                    fetchPriority="high"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onLoad={() => setHdLoadedKey(`${animeKey}:${primaryBackdrop}`)}
+                    onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0'; }}
+                    className={`hidden md:block absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-300 ${previewBackdrop && previewBackdrop !== primaryBackdrop && !hdDesktopReady ? 'opacity-0' : 'opacity-100'}`}
                 />
             ) : null}
 
-            {/* Exact same vignette overlays as SpotlightHero for a pixel-identical seamless transition */}
-            <div className="absolute inset-y-0 left-0 w-full md:w-[65%] bg-gradient-to-r from-[#070707]/90 via-[#070707]/50 to-transparent z-10 pointer-events-none" />
+            {/* Exact same vignette overlays as SpotlightHero + smooth mobile bottom fade into #070707 */}
+            <div className="absolute inset-y-0 left-0 w-full md:w-[65%] bg-gradient-to-r from-[#070707]/85 via-[#070707]/45 to-transparent z-10 pointer-events-none" />
             <div className="absolute inset-x-0 top-0 h-[22%] bg-gradient-to-b from-black/60 to-transparent z-10 pointer-events-none" />
             <div className="absolute inset-y-0 right-0 w-[15%] bg-gradient-to-l from-black/45 to-transparent z-10 pointer-events-none" />
+            <div className="md:hidden absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-[#070707] via-[#070707]/80 to-transparent z-10 pointer-events-none" />
         </div>
     );
 }

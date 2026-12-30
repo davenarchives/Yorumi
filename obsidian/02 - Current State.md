@@ -1,18 +1,17 @@
 ---
 type: snapshot
 status: maintained
-last_verified: 2026-10-16
+last_verified: 2026-12-30
 ---
 
 # Current State
 
 ## Application Shape
 
-- Version is `4.3.0` in the root and website packages.
+- Version is `5.1.2` in the root, Cargo workspace, Tauri config, and website packages.
 - React 19 + TypeScript + Vite provide the shared UI.
-- Tauri packages the desktop UI with native Rust integrations.
-- Capacitor packages the UI for Android and uses native/local source adapters instead of requiring the backend.
-- Browser deployments use the remote `/api` backend.
+- Tauri v2 packages Desktop (Windows, macOS, Linux) and Android with native Rust integrations (`crates/yorumi-core` + `src-tauri/`), including HTTP/2 multiplexed `yorumi-media` image caching, native Android PiP, MediaStore image/panel saving, and local source adapters.
+- Browser deployments use the remote `/api` backend; Discord Cloud Sync & Global Chat connect to `yorumibot-1.onrender.com` + Neon Postgres, and Settings exposes both Discord login and optional Yorumi email/password accounts (`backend/src/routes/account.routes.ts`).
 - Firebase integration is currently a local-user shim; `isFirebaseEnabled` is false.
 - **Architectural Revision:** Root Cargo workspace (`Cargo.toml`) with shared pure-Rust core `crates/yorumi-core` (SQLite WAL + SWR `kv_cache`, Anime/Manga/LN scrapers & AniList/TMDB clients, `LocalMediaProxy`, broadcast `DownloadManager`) powering `src-tauri/` behind the React 19 UI.
 

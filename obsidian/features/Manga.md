@@ -22,6 +22,7 @@ source_paths:
 - MangaKatana supplies readable details, chapters, and pages. Search paces `/?search=` queries (`book_name`), handles direct detail redirects by caching the full details/chapters and `.alt_name` aliases from the redirected HTML, and starts chapter resolution in parallel with AniList details when seed titles are available. Home carousels use AniList metadata directly instead of background-scraping MangaKatana on mount.
 - Browser/Electron normally use `/api/manga`; native mobile and Tauri use local source adapters. Tauri uses the shared reading source resolver for MangaKatana, Comizy and MangaDex. The MangaDex feed keeps hosted English chapters, excludes external links and collapses repeated volume/chapter numbers. Native chapter URLs flow through the same reader and download path. Latest Updates keeps MangaKatana hot updates for the carousel and its latest feed for pagination. The three dropdown names are Zoro (MangaKatana), Levi (Comizy) and Denji (MangaDex). See [[decisions/Reading source identity]].
 - Reader state, reading history, downloads, and offline page blobs are separate concerns. Desktop reader overlays begin below the title bar; Tauri fetches MangaKatana page images through its local media proxy with the chapter referer and does not cache empty chapter responses.
+- Reading progress (`ReadProgress` in `storage.ts` + `src/utils/readingPosition.ts`) stores and restores exact `pageIndex`, `totalPages`, and intra-page `scrollRatio` across paged and longstrip modes without resetting to page 1 on initial render. Long-pressing a manga page (`ImageActionSheet.tsx` + `mangaImageSaver.ts`) opens Save image (original resolution to `Pictures/Yorumi` via Android MediaStore), Save selected panel (interactive crop), and Share image.
 
 ## Flow
 
@@ -40,7 +41,7 @@ catalog/search result
 
 - The local source registry exposes MangaKatana as `mangakatana` with kind `manga`.
 - `anilistManga.ts` supports native AniList discovery/details.
-- Native protected images may require `src/platform/localMediaProxy.ts`.
+- Native protected images (MangaKatana, `mkcdn`, NovelFire, `novgo`, etc.) are automatically rewritten by `src/utils/image.ts#getDisplayImageUrl` to the local Rust media proxy (`yorumi-media.localhost/stream` on Tauri / `127.0.0.1:18765/proxy` on Capacitor) with inferred host referers, HTTP/2 multiplexing, singleflight deduplication, and a 48 MB Rust in-memory LRU cache (`crates/yorumi-core/src/media/proxy.rs`), while open CDNs (`s4.anilist.co`, `image.tmdb.org`, `uploads.mangadex.org`) stay direct HTTPS for Chromium's native HTTP disk cache. Poster cards render through `src/components/ui/PosterImage.tsx` so cached covers paint at 0ms and uncached covers smoothly fade in with automatic fallback instead of showing broken `<img>` icons.
 
 ## Guardrails
 

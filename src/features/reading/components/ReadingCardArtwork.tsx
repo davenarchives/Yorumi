@@ -1,7 +1,12 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { Plus, Check } from 'lucide-react';
-import { getDisplayImageUrl } from '../../../utils/image';
 import RankBadge from '../../../components/ui/RankBadge';
+import PosterImage from '../../../components/ui/PosterImage';
+
+const isMobileViewport = (): boolean =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(max-width: 767px)').matches
+        : false;
 
 interface ReadingCardArtworkProps {
     title: string;
@@ -10,6 +15,8 @@ interface ReadingCardArtworkProps {
     badge?: string;
     rank?: number;
     inList?: boolean;
+    theme?: 'manga' | 'ln';
+    priority?: boolean;
     onToggleList?: () => void;
     onMoreClick?: () => void;
 }
@@ -27,15 +34,19 @@ export default function ReadingCardArtwork({
     badge,
     rank,
     inList,
+    theme = 'manga',
+    priority = false,
     onToggleList,
-    onMoreClick,
 }: ReadingCardArtworkProps) {
+    const [isMobile] = useState(isMobileViewport);
     const effectiveBadge = rank !== undefined ? undefined : badge;
     const maskId = `reading-notch-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
     const width = effectiveBadge ? Math.round(Math.max(76, effectiveBadge.length * 7.2 + 24)) : 0;
     const path = `M -4 -4 H ${width + 12} V 0 A 12 12 0 0 0 ${width} 12 V 18 A 12 12 0 0 1 ${width - 12} 30 H 12 A 12 12 0 0 0 0 42 H -4 V -4 Z`;
     const posterSrc = poster || image;
     const desktopSrc = image || posterSrc;
+    const activeSrc = isMobile ? posterSrc : desktopSrc;
+    const fallbackSrc = isMobile ? desktopSrc : posterSrc;
 
     return (
         <div className="relative aspect-[2/3] md:aspect-video w-full">
@@ -53,18 +64,13 @@ export default function ReadingCardArtwork({
                 className="relative h-full w-full overflow-hidden rounded-[16px] bg-[#14151c]"
                 style={effectiveBadge ? { maskImage: `url(#${maskId})`, WebkitMaskImage: `url(#${maskId})` } : undefined}
             >
-                {desktopSrc && (
-                    <picture>
-                        <source media="(max-width: 767px)" srcSet={getDisplayImageUrl(posterSrc)} />
-                        <img
-                            src={getDisplayImageUrl(desktopSrc)}
-                            alt={title}
-                            className="block h-full w-full object-cover object-top transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-                            loading="lazy"
-                            decoding="async"
-                        />
-                    </picture>
-                )}
+                <PosterImage
+                    src={activeSrc}
+                    fallbackSrc={fallbackSrc !== activeSrc ? fallbackSrc : undefined}
+                    alt={title}
+                    priority={priority}
+                    className="block h-full w-full object-cover object-top transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+                />
             </div>
 
             {/* Top-Left Pastel Rank Badge */}
@@ -95,10 +101,12 @@ export default function ReadingCardArtwork({
                             onToggleList();
                         }}
                         aria-label={inList ? 'Remove from List' : 'Add to List'}
-                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full backdrop-blur-md flex items-center justify-center transition-all shadow-md active:scale-95 cursor-pointer border ${
+                        className={`w-8 h-8 rounded-full md:backdrop-blur-md flex items-center justify-center transition-colors shadow-md active:scale-95 cursor-pointer border ${
                             inList
-                                ? 'bg-yorumi-manga text-white border-transparent'
-                                : 'bg-black/60 hover:bg-black/80 text-white border-white/10'
+                                ? theme === 'ln'
+                                    ? 'bg-yorumi-ln text-black border-transparent'
+                                    : 'bg-yorumi-manga text-white border-transparent'
+                                : 'bg-black/75 hover:bg-black/85 text-white border-white/10'
                         }`}
                     >
                         {inList ? (

@@ -10,10 +10,12 @@ const MAX_PULL = 92;
 const hasScrolledAncestor = (target: EventTarget | null): boolean => {
     let el = target instanceof HTMLElement ? target : null;
     while (el && el !== document.body && el !== document.documentElement) {
-        const style = window.getComputedStyle(el);
-        const overflowY = style.overflowY;
-        if ((overflowY === 'auto' || overflowY === 'scroll') && el.scrollTop > 0) {
-            return true;
+        // Short-circuit before calling getComputedStyle so normal touches avoid layout/style recalcs
+        if (el.scrollTop > 0) {
+            const overflowY = window.getComputedStyle(el).overflowY;
+            if (overflowY === 'auto' || overflowY === 'scroll') {
+                return true;
+            }
         }
         el = el.parentElement;
     }
@@ -33,14 +35,25 @@ export default function MobilePullToRefresh({ onRefresh }: { onRefresh: () => Pr
 
     const isDisabledRoute =
         location.pathname === '/explore' ||
-        (location.pathname.startsWith('/anime/details/') && new URLSearchParams(location.search).has('ep')) ||
+        location.pathname.startsWith('/anime/details/') ||
+        location.pathname.startsWith('/manga/details/') ||
+        location.pathname.startsWith('/ln/details/') ||
         location.pathname.startsWith('/manga/read/') ||
-        location.pathname.startsWith('/ln/read/');
+        location.pathname.startsWith('/ln/read/') ||
+        location.pathname.startsWith('/search') ||
+        location.pathname.startsWith('/menu/');
 
     useEffect(() => {
         if (typeof window === 'undefined' || isDisabledRoute) return;
 
         const isMobileViewport = () => window.matchMedia('(max-width: 767px)').matches;
+        let moveAttached = false;
+
+        const detachMove = () => {
+            if (!moveAttached) return;
+            moveAttached = false;
+            window.removeEventListener('touchmove', onTouchMove);
+        };
 
         const onTouchStart = (e: TouchEvent) => {
             if (!isMobileViewport() || refreshingRef.current || hasPendingAnimeDownloads()) return;
@@ -52,6 +65,10 @@ export default function MobilePullToRefresh({ onRefresh }: { onRefresh: () => Pr
             startYRef.current = e.touches[0].clientY;
             startXRef.current = e.touches[0].clientX;
             activePullRef.current = false;
+            if (!moveAttached) {
+                moveAttached = true;
+                window.addEventListener('touchmove', onTouchMove, { passive: false });
+            }
         };
 
         const onTouchMove = (e: TouchEvent) => {
@@ -69,6 +86,7 @@ export default function MobilePullToRefresh({ onRefresh }: { onRefresh: () => Pr
                 if (deltaX > deltaY * 0.45 || window.scrollY > 2) {
                     startYRef.current = null;
                     startXRef.current = null;
+                    detachMove();
                     return;
                 }
                 activePullRef.current = true;
@@ -91,6 +109,7 @@ export default function MobilePullToRefresh({ onRefresh }: { onRefresh: () => Pr
         };
 
         const onTouchEnd = (event: TouchEvent) => {
+            detachMove();
             const currentPull = pullDistanceRef.current;
             startYRef.current = null;
             startXRef.current = null;
@@ -122,13 +141,12 @@ export default function MobilePullToRefresh({ onRefresh }: { onRefresh: () => Pr
         };
 
         window.addEventListener('touchstart', onTouchStart, { passive: true });
-        window.addEventListener('touchmove', onTouchMove, { passive: false });
         window.addEventListener('touchend', onTouchEnd, { passive: true });
         window.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
         return () => {
+            detachMove();
             window.removeEventListener('touchstart', onTouchStart);
-            window.removeEventListener('touchmove', onTouchMove);
             window.removeEventListener('touchend', onTouchEnd);
             window.removeEventListener('touchcancel', onTouchEnd);
         };

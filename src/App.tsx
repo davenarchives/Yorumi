@@ -9,30 +9,28 @@ import { AppRoutes } from './app/AppRoutes';
 import Sidebar from './components/layout/Sidebar';
 
 import ScrollToTop from './components/ui/ScrollToTop';
-import { useTitleLanguage } from './context/TitleLanguageContext';
-import { useNavbarSearch } from './features/search/hooks/useNavbarSearch';
 import { PersistentPlayerProvider } from './features/player/context/PersistentPlayerContext';
 import { gentleTransition } from './utils/motion';
 import ScrollRestoration from './components/layout/ScrollRestoration';
 import MobilePullToRefresh from './components/shared/MobilePullToRefresh';
 import AppUpdateModal from './components/shared/AppUpdateModal';
+import AnimeTrailerPeekModal from './features/anime/components/AnimeTrailerPeekModal';
 import discordRPCService from './services/discordRPCService';
 import { isMobileShell, isNativeMobile, isTauri } from './platform/runtime';
 import DesktopTitleBar from './components/layout/DesktopTitleBar';
 import { candidatePoolService } from './features/explore/recommendation/candidatePoolService';
 import { lnService } from './services/lnService';
 import { mangaService } from './services/mangaService';
-import { useAnime } from './hooks/useAnime';
+import { useAnimeActions } from './hooks/useAnime';
 import { cloudSyncService } from './services/cloudSyncService';
+import { discordAuthService } from './services/discordAuthService';
 
 function App() {
     const location = useLocation();
     const navigate = useNavigate();
-    const { language } = useTitleLanguage();
-    const { fetchHomeData } = useAnime();
+    const { fetchHomeData } = useAnimeActions();
     const fetchHomeDataRef = useRef(fetchHomeData);
     fetchHomeDataRef.current = fetchHomeData;
-    const [showScrollToTop, setShowScrollToTop] = useState(false);
 
     useEffect(() => {
         if (isMobileShell()) return;
@@ -78,6 +76,7 @@ function App() {
 
     useEffect(() => {
         cloudSyncService.start();
+        discordAuthService.resumePendingIfAny();
         return () => cloudSyncService.stop();
     }, []);
 
@@ -123,11 +122,6 @@ function App() {
         ? 'manga'
         : 'anime';
 
-    const { setSearchQuery, setSearchResults } = useNavbarSearch({
-        activeTab,
-        language,
-    });
-
     useEffect(() => {
         if (!isNativeMobile()) return;
 
@@ -147,10 +141,6 @@ function App() {
             const win = window as Window & { __yorumiCloseExploreDetails?: (() => void) | null };
             if (typeof win.__yorumiCloseExploreDetails === 'function') {
                 win.__yorumiCloseExploreDetails();
-                return;
-            }
-            if (path.startsWith('/anime/details/')) {
-                navigate('/', { replace: true });
                 return;
             }
             if (path.startsWith('/manga/read/')) {
@@ -192,11 +182,6 @@ function App() {
     }, [navigate]);
 
     useEffect(() => {
-        if (!location.pathname.startsWith('/search')) {
-            setSearchQuery('');
-            setSearchResults([]);
-        }
-
         const path = location.pathname;
         let pageLabel = 'Home';
         if (path === '/') pageLabel = 'Home';
@@ -212,20 +197,7 @@ function App() {
         if (!path.startsWith('/watch') && !path.startsWith('/read-ln')) {
             discordRPCService.setBrowsing(pageLabel);
         }
-    }, [location.pathname, setSearchQuery, setSearchResults]);
-
-    useEffect(() => {
-        const toggleFloatingAction = () => {
-            setShowScrollToTop(window.scrollY > 400);
-        };
-
-        toggleFloatingAction();
-        window.addEventListener('scroll', toggleFloatingAction, { passive: true });
-
-        return () => {
-            window.removeEventListener('scroll', toggleFloatingAction);
-        };
-    }, []);
+    }, [location.pathname]);
 
 
     return (
@@ -235,10 +207,12 @@ function App() {
                     {/* Custom Discord-style desktop title bar */}
                     {!isMobileShell() && <DesktopTitleBar />}
                     
-                    <div className="fixed inset-0 pointer-events-none z-0 hidden md:block">
-                        <div className={`absolute top-[-10%] left-[-10%] w-[40%] h-[40%] ${activeTab === 'ln' ? 'bg-yorumi-ln/5' : activeTab === 'manga' ? 'bg-yorumi-manga/5' : 'bg-yorumi-accent/5'} rounded-full blur-[120px]`} />
-                        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-yorumi-main/5 rounded-full blur-[120px]" />
-                    </div>
+                    {!isMobileShell() && (
+                        <div className="fixed inset-0 pointer-events-none z-0 hidden md:block">
+                            <div className={`absolute top-[-10%] left-[-10%] w-[40%] h-[40%] ${activeTab === 'ln' ? 'bg-yorumi-ln/5' : activeTab === 'manga' ? 'bg-yorumi-manga/5' : 'bg-yorumi-accent/5'} rounded-full blur-[120px]`} />
+                            <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-yorumi-main/5 rounded-full blur-[120px]" />
+                        </div>
+                    )}
 
                     <Sidebar />
                     <MobilePullToRefresh onRefresh={refreshPage} />
@@ -249,15 +223,15 @@ function App() {
                             <AppRoutes pageRevision={pageRevision} />
                         </PersistentPlayerProvider>
 
-                        {!hideScrollToTop && (
+                        {!hideScrollToTop && !isMobileShell() && (
                             <ScrollToTop
                                 activeTab={activeTab as 'anime' | 'manga' | 'ln'}
-                                isVisible={showScrollToTop}
                             />
                         )}
                     </div>
                     
                     <AppUpdateModal />
+                    <AnimeTrailerPeekModal />
                 </div>
             </MotionConfig>
         </LazyMotion>

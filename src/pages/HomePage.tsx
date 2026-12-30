@@ -1,6 +1,11 @@
 import { useNavigate } from 'react-router-dom';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAnime } from '../hooks/useAnime';
+import { useDownloads } from '../hooks/useDownloads';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { useAppPrefs } from '../utils/appPrefs';
+import { isDownloadAnimeIdMatch, isDownloadTitleMatch } from '../services/downloadService';
+import { isPlayableAnimeDownload } from '../utils/offlineFiltering';
 import { getAnimeDetailsRouteId, getAnimeWatchRouteId } from '../utils/animeNavigation';
 import type { Anime } from '../types/anime';
 import { animeService } from '../services/animeService';
@@ -11,9 +16,24 @@ import AnimeDashboard from '../features/anime/components/AnimeDashboard';
 export default function HomePage() {
     const navigate = useNavigate();
     const anime = useAnime();
+    const isOnline = useOnlineStatus();
+    const { downloadedOnly } = useAppPrefs();
+    const { downloads } = useDownloads();
     const isCatalogFilterView = false;
     const filteredTopAnime = Array.isArray(anime.topAnime) ? anime.topAnime : [];
     const allTimeTitle = 'All-Time Popular';
+
+    const visibleContinueWatching = useMemo(() => {
+        if (isOnline && !downloadedOnly) return anime.continueWatchingList;
+        const playable = downloads.filter(isPlayableAnimeDownload);
+        if (playable.length === 0) return [];
+        return anime.continueWatchingList.filter((item) =>
+            playable.some((d) =>
+                isDownloadAnimeIdMatch(d.animeId, item.animeId, Number(item.anilistId || 0) || undefined)
+                || isDownloadTitleMatch(d.animeTitle, item.animeTitle)
+            )
+        );
+    }, [anime.continueWatchingList, downloads, downloadedOnly, isOnline]);
     const routeResolutionCache = useRef(new Map<string, Promise<{ routeId: string; anime: Anime } | null>>());
     const resolvedRouteCache = useRef(new Map<string, { routeId: string; anime: Anime }>());
 
@@ -225,7 +245,7 @@ export default function HomePage() {
     return (
         <div className={`min-h-screen pb-20 ${isCatalogFilterView ? 'pt-24' : ''}`}>
             <AnimeDashboard
-                continueWatchingList={anime.continueWatchingList}
+                continueWatchingList={visibleContinueWatching}
                 onRemoveHistory={anime.removeFromHistory}
                 spotlightAnime={anime.spotlightAnime}
                 spotlightLoading={anime.spotlightLoading}

@@ -1,9 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
-import VideoPlayer, { type VideoPlayerProps } from '../components/VideoPlayer';
-import { isMobileShell, isNativeMobile } from '../../../platform/runtime';
-import { setSystemPictureInPictureEnabled } from '../../../platform/immersiveMode';
+import type { VideoPlayerProps } from '../components/VideoPlayer';
+import { isMobileShell } from '../../../platform/runtime';
+
+const VideoPlayer = lazy(() => import('../components/VideoPlayer'));
 import { arePlayerAnimeIdsEquivalent } from '../../../utils/playerIdentity';
 import { SHOW_EPISODES_TAB_EVENT } from '../playerEvents';
 
@@ -67,33 +68,53 @@ export function PersistentPlayerProvider({ children }: { children: ReactNode }) 
             return;
         }
 
-        const updateRect = () => {
+        let rafId: number | null = null;
+        const measureRect = () => {
+            rafId = null;
             if (!inlineElement || !document.body.contains(inlineElement)) return;
             const rect = inlineElement.getBoundingClientRect();
             if (rect.width > 0 && rect.height > 0) {
-                setInlineRect({
+                const next = {
                     left: rect.left + window.scrollX,
                     top: rect.top + window.scrollY,
                     width: rect.width,
                     height: rect.height,
+                };
+                setInlineRect((prev) => {
+                    if (
+                        prev
+                        && Math.abs(prev.left - next.left) < 0.5
+                        && Math.abs(prev.top - next.top) < 0.5
+                        && Math.abs(prev.width - next.width) < 0.5
+                        && Math.abs(prev.height - next.height) < 0.5
+                    ) {
+                        return prev;
+                    }
+                    return next;
                 });
             } else {
                 // Inline slot is hidden (e.g. Cast / More like this tab is active): drop to the mini player.
-                setInlineRect(null);
+                setInlineRect((prev) => (prev === null ? prev : null));
             }
         };
 
-        updateRect();
+        const scheduleUpdateRect = () => {
+            if (rafId !== null) return;
+            rafId = window.requestAnimationFrame(measureRect);
+        };
 
-        window.addEventListener('resize', updateRect, { passive: true });
-        window.addEventListener('scroll', updateRect, { passive: true, capture: true });
+        measureRect();
 
-        const resizeObserver = new ResizeObserver(updateRect);
+        window.addEventListener('resize', scheduleUpdateRect, { passive: true });
+        window.addEventListener('scroll', scheduleUpdateRect, { passive: true, capture: true });
+
+        const resizeObserver = new ResizeObserver(scheduleUpdateRect);
         resizeObserver.observe(inlineElement);
 
         return () => {
-            window.removeEventListener('resize', updateRect);
-            window.removeEventListener('scroll', updateRect, true);
+            if (rafId !== null) window.cancelAnimationFrame(rafId);
+            window.removeEventListener('resize', scheduleUpdateRect);
+            window.removeEventListener('scroll', scheduleUpdateRect, true);
             resizeObserver.disconnect();
         };
     }, [isInlineMounted, inlineElement]);
@@ -104,15 +125,6 @@ export function PersistentPlayerProvider({ children }: { children: ReactNode }) 
     const shouldShowInlinePlayer = Boolean(hasPlayer && !isClosed && isInlineAvailable);
     const shouldShowMiniPlayer = Boolean(!isMobileShell() && hasPlayer && !isClosed && !isInlineAvailable && playerProps?.streamUrl);
     const shouldRenderPlayer = shouldShowMiniPlayer || shouldShowInlinePlayer;
-
-    useEffect(() => {
-        if (!isNativeMobile()) return;
-        const enabled = false;
-        setSystemPictureInPictureEnabled(enabled).catch(() => undefined);
-        return () => {
-            setSystemPictureInPictureEnabled(false).catch(() => undefined);
-        };
-    }, [playerProps?.streamUrl, shouldShowInlinePlayer]);
 
     const effectivePlayerProps = useMemo(() => {
         if (!playerProps) return null;
@@ -334,12 +346,14 @@ export function PersistentPlayerProvider({ children }: { children: ReactNode }) 
                     onPointerUp={!isInlineMode ? handleMiniPointerUp : undefined}
                     onPointerCancel={!isInlineMode ? handleMiniPointerUp : undefined}
                 >
-                    <VideoPlayer
-                        {...effectivePlayerProps}
-                        displayMode={isInlineMode ? 'full' : 'mini'}
-                        onMiniClose={handleMiniClose}
-                        onMiniExpand={handleMiniExpand}
-                    />
+                    <Suspense fallback={<div className="h-full w-full bg-black" />}>
+                        <VideoPlayer
+                            {...effectivePlayerProps}
+                            displayMode={isInlineMode ? 'full' : 'mini'}
+                            onMiniClose={handleMiniClose}
+                            onMiniExpand={handleMiniExpand}
+                        />
+                    </Suspense>
                 </div>,
                 document.body
             )}

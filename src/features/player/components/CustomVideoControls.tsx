@@ -1,7 +1,7 @@
 import MobilePlayerSettings from './MobilePlayerSettings';
 import AnimeAudioPicker from '../../../components/ui/AnimeAudioPicker';
 import { useEffect, useState, useRef, useCallback } from 'react';
-import { Play, Pause, SkipBack, SkipForward, FastForward, Volume2, VolumeX, Settings, Maximize, Minimize, Gauge, Video, ChevronLeft, CheckCircle2, Circle, X, RotateCcw, RotateCw, Captions, Lock, Unlock, ListVideo, Server, Check, Cast } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, FastForward, Volume2, VolumeX, Settings, Maximize, Minimize, Gauge, Video, ChevronLeft, CheckCircle2, Circle, X, RotateCcw, RotateCw, Captions, Lock, Unlock, ListVideo, Server, Check, Cast, PictureInPicture2 } from 'lucide-react';
 import type { StreamServerKey } from '../../../hooks/useStreams';
 import type { StreamLink, SubtitleTrack } from '../../../types/stream';
 import type { SkipTimestamp } from '../../../services/skipTimestamps';
@@ -15,8 +15,21 @@ import {
     translateSubtitleCues,
     type SubtitleCue,
 } from '../../../utils/subtitles';
-import { isMobileShell } from '../../../platform/runtime';
-import { enterImmersiveMode, exitImmersiveMode, enterLandscapePlayerMode, exitLandscapePlayerMode } from '../../../platform/immersiveMode';
+import {
+    buildSubtitleCueStyle,
+    resolvePreferredSubtitleTrack,
+    useSubtitlePreferences,
+} from '../../../utils/subtitlePreferences';
+import { isMobileShell, isNativeMobile } from '../../../platform/runtime';
+import {
+    enterImmersiveMode,
+    exitImmersiveMode,
+    enterLandscapePlayerMode,
+    exitLandscapePlayerMode,
+    enterSystemPictureInPicture,
+    setSystemPictureInPictureEnabled,
+    updateSystemPictureInPictureState,
+} from '../../../platform/immersiveMode';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 
 interface CustomVideoControlsProps {
@@ -152,7 +165,12 @@ export default function CustomVideoControls({
     const [playbackSpeed, setPlaybackSpeed] = useState(1);
     const [centerAction, setCenterAction] = useState<{ type: 'play' | 'pause'; id: number } | null>(null);
     const [selectedHlsQuality, setSelectedHlsQuality] = useState<string>('Auto');
-    const [subtitlesEnabled, setSubtitlesEnabled] = useState(hasSubtitles);
+    const { prefs: subtitlePrefs, updatePrefs: updateSubtitlePrefs } = useSubtitlePreferences();
+    const [isInSystemPip, setIsInSystemPip] = useState(false);
+    const wasPlayingBeforePipRef = useRef(false);
+    const [subtitlesEnabled, setSubtitlesEnabled] = useState(() =>
+        hasSubtitles && subtitlePrefs.preferredLanguage !== 'off'
+    );
     const [selectedSubtitleIndex, setSelectedSubtitleIndex] = useState(0);
     const [selectedTranslateLang, setSelectedTranslateLang] = useState<string | null>(null);
     const [isTranslatingSubtitles, setIsTranslatingSubtitles] = useState(false);
@@ -170,8 +188,14 @@ export default function CustomVideoControls({
     const isFastForwardingRef = useRef(false);
     const suppressNextClickRef = useRef(false);
     const previousPlaybackRateRef = useRef(1);
+    const manualSubtitleStreamKeyRef = useRef<string | null>(null);
+    const isPlayingRef = useRef(isPlaying);
+    const playbackSpeedRef = useRef(playbackSpeed);
+    isPlayingRef.current = isPlaying;
+    playbackSpeedRef.current = playbackSpeed;
 
     const selectSubtitleTrack = useCallback((index: number | null) => {
+        manualSubtitleStreamKeyRef.current = streamKey ?? null;
         setSelectedTranslateLang(null);
         if (index === null) {
             setSubtitlesEnabled(false);
@@ -180,14 +204,15 @@ export default function CustomVideoControls({
             setSubtitlesEnabled(true);
         }
         setShowSubtitleMenu(false);
-    }, []);
+    }, [streamKey]);
 
     const selectTranslatedSubtitle = useCallback((langCode: string) => {
+        manualSubtitleStreamKeyRef.current = streamKey ?? null;
         setSelectedSubtitleIndex(0);
         setSelectedTranslateLang(langCode);
         setSubtitlesEnabled(true);
         setShowSubtitleMenu(false);
-    }, []);
+    }, [streamKey]);
 
     // Keep native video.textTracks disabled so our custom cue overlay is the single
     // deterministic renderer across WebView2, hls.js, offline blobs, and remote streams.
@@ -209,11 +234,140 @@ export default function CustomVideoControls({
     }, [streamKey, videoRef]);
 
     useEffect(() => {
-        setSubtitlesEnabled(hasSubtitles);
-        setSelectedSubtitleIndex(0);
+        manualSubtitleStreamKeyRef.current = null;
+    }, [subtitlePrefs.preferredLanguage]);
+
+    useEffect(() => {
+        if (selectedAudio === 'dub') {
+            setSubtitlesEnabled(false);
+            setSelectedTranslateLang(null);
+            setShowSubtitleMenu(false);
+            return;
+        }
+        if (!hasSubtitles || subtitleTracks.length === 0) {
+            setSubtitlesEnabled(false);
+            setSelectedSubtitleIndex(0);
+            setSelectedTranslateLang(null);
+            setShowSubtitleMenu(false);
+            return;
+        }
+        if (streamKey && manualSubtitleStreamKeyRef.current === streamKey) {
+            return;
+        }
+        const resolved = resolvePreferredSubtitleTrack(subtitleTracks, subtitlePrefs.preferredLanguage);
+        setSubtitlesEnabled(resolved.enabled);
+        setSelectedSubtitleIndex(resolved.index >= 0 ? resolved.index : 0);
         setSelectedTranslateLang(null);
         setShowSubtitleMenu(false);
-    }, [hasSubtitles, streamKey]);
+    }, [hasSubtitles, streamKey, subtitleTracks, subtitlePrefs.preferredLanguage, selectedAudio]);
+
+    // Native Android Picture-in-Picture lifecycle, aspect ratio sync, Play/Pause RemoteAction, and close cleanup
+    useEffect(() => {
+        if (!isNativeMobile()) return;
+        if (!isInSystemPip) {
+            wasPlayingBeforePipRef.current = isPlaying;
+        }
+        const video = videoRef.current;
+        const syncPipState = () => {
+            void setSystemPictureInPictureEnabled(subtitlePrefs.pipEnabled && isPlayingRef.current);
+            void updateSystemPictureInPictureState({
+                playing: isPlayingRef.current,
+                width: video?.videoWidth || 16,
+                height: video?.videoHeight || 9,
+            });
+        };
+        syncPipState();
+        video?.addEventListener('loadedmetadata', syncPipState);
+        video?.addEventListener('resize', syncPipState);
+        return () => {
+            video?.removeEventListener('loadedmetadata', syncPipState);
+            video?.removeEventListener('resize', syncPipState);
+        };
+    }, [isPlaying, isInSystemPip, subtitlePrefs.pipEnabled, streamKey, videoRef]);
+
+    useEffect(() => {
+        if (!isNativeMobile()) return;
+        const onPipChange = (e: Event) => {
+            const detail = (e as CustomEvent<{ active?: boolean }>).detail;
+            const active = Boolean(detail?.active);
+            setIsInSystemPip(active);
+            document.documentElement.classList.toggle('yorumi-pip-active', active);
+            if (active) {
+                setShowControls(false);
+                setShowSettings(false);
+                setShowSubtitleMenu(false);
+                setShowServerMenu(false);
+                setSheetOpen(false);
+                // Ensure playback continues smoothly if Android's Activity onPause momentarily paused the element
+                const video = videoRef.current;
+                if (video && wasPlayingBeforePipRef.current && video.paused && !video.ended) {
+                    void video.play().catch(() => undefined);
+                }
+            }
+        };
+        const onPipAction = (e: Event) => {
+            const action = (e as CustomEvent<{ action?: string }>).detail?.action;
+            const video = videoRef.current;
+            if (!video) return;
+            if (action === 'toggle-play') {
+                if (video.paused) void video.play().catch(() => undefined);
+                else video.pause();
+            }
+        };
+        const onPipClosed = () => {
+            const video = videoRef.current;
+            if (video && !video.paused) {
+                video.pause();
+            }
+            setIsInSystemPip(false);
+            document.documentElement.classList.remove('yorumi-pip-active');
+        };
+        window.addEventListener('yorumi-pip-change', onPipChange);
+        window.addEventListener('yorumi-pip-action', onPipAction);
+        window.addEventListener('yorumi-pip-closed', onPipClosed);
+        return () => {
+            window.removeEventListener('yorumi-pip-change', onPipChange);
+            window.removeEventListener('yorumi-pip-action', onPipAction);
+            window.removeEventListener('yorumi-pip-closed', onPipClosed);
+            document.documentElement.classList.remove('yorumi-pip-active');
+            void setSystemPictureInPictureEnabled(false);
+        };
+    }, [videoRef]);
+
+    const handleTriggerPip = useCallback(async () => {
+        const video = videoRef.current;
+        if (!video) return;
+        wasPlayingBeforePipRef.current = !video.paused;
+        if (isNativeMobile()) {
+            document.documentElement.classList.add('yorumi-pip-active');
+            setIsInSystemPip(true);
+            const ok = await enterSystemPictureInPicture({
+                playing: !video.paused,
+                width: video.videoWidth || 16,
+                height: video.videoHeight || 9,
+            });
+            if (!ok) {
+                document.documentElement.classList.remove('yorumi-pip-active');
+                setIsInSystemPip(false);
+                return;
+            }
+            if (wasPlayingBeforePipRef.current && video.paused && !video.ended) {
+                void video.play().catch(() => undefined);
+            }
+            return;
+        }
+        if (document.pictureInPictureEnabled && typeof video.requestPictureInPicture === 'function') {
+            try {
+                if (document.pictureInPictureElement) {
+                    await document.exitPictureInPicture();
+                } else {
+                    await video.requestPictureInPicture();
+                }
+            } catch {
+                // Ignore browser PiP rejection
+            }
+        }
+    }, [videoRef]);
 
     useEffect(() => {
         if (selectedSubtitleIndex >= subtitleTracks.length && subtitleTracks.length > 0) {
@@ -460,21 +614,21 @@ export default function CustomVideoControls({
         if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
 
         controlsTimeoutRef.current = setTimeout(() => {
-            if (pageLayout || isPlaying) {
+            if (pageLayout || isPlayingRef.current) {
                 setShowControls(false);
                 setShowSettings(false);
                 setSettingsView('main');
             }
         }, pageLayout ? 5000 : 3000);
-    }, [isPlaying, pageLayout]);
+    }, [pageLayout]);
 
     const handleMouseLeave = useCallback(() => {
-        if (isPlaying) {
+        if (isPlayingRef.current) {
             setShowControls(false);
             setShowSettings(false);
             setSettingsView('main');
         }
-    }, [isPlaying]);
+    }, []);
 
     const handlePlayerSurfaceTap = useCallback(() => {
         if (showControls) {
@@ -515,12 +669,18 @@ export default function CustomVideoControls({
             setShowControls(false);
             setShowSettings(false);
             setShowSubtitleMenu(false);
-            previousPlaybackRateRef.current = video.playbackRate || playbackSpeed || 1;
+            previousPlaybackRateRef.current = video.playbackRate || playbackSpeedRef.current || 1;
             video.playbackRate = 2;
         }, 350);
-    }, [playbackSpeed, stopHoldGesture, videoRef]);
+    }, [stopHoldGesture, videoRef]);
 
-    useEffect(() => () => stopHoldGesture(), [stopHoldGesture]);
+    useEffect(() => () => {
+        stopHoldGesture();
+        if (controlsTimeoutRef.current) {
+            clearTimeout(controlsTimeoutRef.current);
+            controlsTimeoutRef.current = null;
+        }
+    }, [stopHoldGesture]);
 
     useEffect(() => {
         if (!pageLayout) return;
@@ -844,7 +1004,11 @@ export default function CustomVideoControls({
     const seekIcon = isMobile ? mobileIcon : 'rounded-full bg-black/45 text-white drop-shadow hover:bg-black/65';
     const playIcon = isMobile ? mobileIcon : 'rounded-full bg-black/60 text-white drop-shadow-xl hover:bg-black/75';
     const useSheet = isMobile && !isFullscreen;
-    const closeSheet = useCallback(() => setSheetOpen(false), []);
+    const [sheetInitialView, setSheetInitialView] = useState('');
+    const closeSheet = useCallback(() => {
+        setSheetOpen(false);
+        setSheetInitialView('');
+    }, []);
     useEffect(() => {
         if (!useSheet) closeSheet();
     }, [useSheet, closeSheet]);
@@ -855,15 +1019,19 @@ export default function CustomVideoControls({
         const quality = isAutoQuality ? selectedHlsQuality : currentQuality;
         const qualities = [...new Set(['Auto', ...hlsLevels.map(h => h + 'p'),
             ...streams.map(s => getMappedQuality(s.quality)).filter(q => /^\d+p$/.test(q))])];
-        const subtitle = subtitlesEnabled && hasSubtitles
-            ? AUTO_TRANSLATE_LANGUAGES.find(l => l.code === selectedTranslateLang)?.label
-                || getSubtitleLabel(subtitleTracks[selectedSubtitleIndex]?.lang || 'English')
-            : 'Off';
+        const subtitle = !hasSubtitles && selectedAudio === 'sub'
+            ? 'Embedded (not customizable)'
+            : subtitlesEnabled && hasSubtitles
+                ? AUTO_TRANSLATE_LANGUAGES.find(l => l.code === selectedTranslateLang)?.label
+                    || getSubtitleLabel(subtitleTracks[selectedSubtitleIndex]?.lang || 'English')
+                : 'Off';
         return <MobilePlayerSettings
             close={closeSheet}
+            initialView={sheetInitialView}
             actions={[
                 ...(mode === 'mini' ? [{ label: 'Expand', icon: Maximize, run: () => onMiniExpand?.() }] : [
                     { label: 'Fullscreen', icon: Maximize, run: () => void toggleFullscreen() },
+                    ...(subtitlePrefs.pipEnabled ? [{ label: 'PiP', icon: PictureInPicture2, run: () => void handleTriggerPip() }] : []),
                     { label: 'Lock', icon: Lock, run: () => { setIsControlsLocked(true); handleMouseMove(); } },
                 ]),
                 ...(video && ('remote' in video || 'webkitShowPlaybackTargetPicker' in video)
@@ -879,13 +1047,88 @@ export default function CustomVideoControls({
                         label: s.label, selected: s.key === selectedServer,
                         select: () => { if (s.key !== selectedServer) { onServerChange(s.key); onSetAutoQuality(); } },
                     })) },
-                { label: 'Subtitles', value: subtitle, options: !hasSubtitles ? [] : [
-                    { label: 'Off', selected: !subtitlesEnabled, select: () => selectSubtitleTrack(null) },
-                    ...subtitleTracks.map((track, i) => ({
-                        label: getSubtitleLabel(track.lang), selected: subtitlesEnabled && !selectedTranslateLang && selectedSubtitleIndex === i,
-                        select: () => selectSubtitleTrack(i),
-                    })),
-                ] },
+                {
+                    label: 'Subtitles',
+                    value: subtitle,
+                    options: !hasSubtitles ? [] : [
+                        { label: 'Off', selected: !subtitlesEnabled, select: () => selectSubtitleTrack(null) },
+                        ...subtitleTracks.map((track, i) => ({
+                            label: getSubtitleLabel(track.lang),
+                            selected: subtitlesEnabled && !selectedTranslateLang && selectedSubtitleIndex === i,
+                            select: () => selectSubtitleTrack(i),
+                        })),
+                    ],
+                    footer: !hasSubtitles ? undefined : (
+                        <div className="space-y-4">
+                            <div>
+                                <div className="mb-1.5 flex items-center justify-between text-xs font-bold tracking-wider uppercase">
+                                    <span className="text-zinc-400">POSITION</span>
+                                    <span className="tabular-nums text-white">{subtitlePrefs.verticalPosition}%</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min={0}
+                                    max={40}
+                                    step={1}
+                                    value={subtitlePrefs.verticalPosition}
+                                    onChange={(e) => updateSubtitlePrefs({ verticalPosition: Number(e.target.value) })}
+                                    className="w-full accent-white cursor-pointer"
+                                />
+                            </div>
+
+                            <div>
+                                <div className="mb-1.5 flex items-center justify-between text-xs font-bold tracking-wider uppercase">
+                                    <span className="text-zinc-400">SIZE</span>
+                                    <span className="tabular-nums text-white">{subtitlePrefs.fontSizePercent}%</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min={50}
+                                    max={200}
+                                    step={5}
+                                    value={subtitlePrefs.fontSizePercent}
+                                    onChange={(e) => updateSubtitlePrefs({ fontSizePercent: Number(e.target.value) })}
+                                    className="w-full accent-white cursor-pointer"
+                                />
+                            </div>
+
+                            <div>
+                                <div className="mb-1.5 flex items-center justify-between text-xs font-bold tracking-wider uppercase">
+                                    <span className="text-zinc-400">BACKGROUND</span>
+                                    <span className="tabular-nums text-white">{subtitlePrefs.backgroundOpacity}%</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min={0}
+                                    max={100}
+                                    step={5}
+                                    value={subtitlePrefs.backgroundOpacity}
+                                    onChange={(e) => updateSubtitlePrefs({ backgroundOpacity: Number(e.target.value) })}
+                                    className="w-full accent-white cursor-pointer"
+                                />
+                            </div>
+
+                            <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={subtitlePrefs.bold}
+                                onClick={() => updateSubtitlePrefs({ bold: !subtitlePrefs.bold })}
+                                className="flex w-full items-center justify-between rounded-2xl bg-white/[0.08] px-4 py-3 text-sm font-semibold text-white active:bg-white/15 cursor-pointer"
+                            >
+                                <span>Bold</span>
+                                <span
+                                    className={`flex h-5 w-5 items-center justify-center rounded border-2 transition-colors ${
+                                        subtitlePrefs.bold
+                                            ? 'border-white bg-white text-black'
+                                            : 'border-white/40 bg-transparent'
+                                    }`}
+                                >
+                                    {subtitlePrefs.bold && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                                </span>
+                            </button>
+                        </div>
+                    ),
+                },
                 { label: 'Audio', value: selectedAudio === 'dub' ? 'Dub' : 'Sub',
                     options: availableAudios.map(audio => ({
                         label: audio === 'dub' ? 'Dub' : 'Sub', selected: audio === selectedAudio,
@@ -936,11 +1179,15 @@ export default function CustomVideoControls({
                 )}
 
                 {activeCueTexts.length > 0 && (
-                    <div className="pointer-events-none absolute inset-x-2 bottom-10 z-[65] flex flex-col items-center gap-0.5 text-center">
+                    <div
+                        className="pointer-events-none absolute inset-x-2 z-[65] flex flex-col items-center gap-0.5 text-center"
+                        style={{ bottom: `${Math.max(10, Math.min(45, subtitlePrefs.verticalPosition + 8))}%` }}
+                    >
                         {activeCueTexts.map((cueText, idx) => (
                             <span
                                 key={`${idx}-${cueText}`}
-                                className="max-w-full whitespace-pre-line rounded bg-black/75 px-2 py-0.5 text-[11px] font-medium leading-snug text-white shadow"
+                                className="max-w-full whitespace-pre-line rounded px-2 py-0.5 leading-snug"
+                                style={buildSubtitleCueStyle(subtitlePrefs, 11)}
                             >
                                 {cueText}
                             </span>
@@ -1033,7 +1280,7 @@ export default function CustomVideoControls({
         );
     }
 
-    const controlsVisible = showControls || (!isMobile && !isPlaying);
+    const controlsVisible = !isInSystemPip && (showControls || (!isMobile && !isPlaying));
 
     return (
         <>
@@ -1081,34 +1328,31 @@ export default function CustomVideoControls({
 
             {activeCueTexts.length > 0 && (
                 <div
-                    className={`pointer-events-none absolute inset-x-4 z-[65] flex flex-col items-center gap-1 text-center transition-[bottom] duration-200 sm:inset-x-10 ${
-                        controlsVisible ? 'bottom-16 sm:bottom-20' : 'bottom-5 sm:bottom-8'
-                    }`}
+                    className="pointer-events-none absolute inset-x-4 z-[65] flex flex-col items-center gap-1 text-center transition-[bottom] duration-200 sm:inset-x-10"
+                    style={{
+                        bottom: controlsVisible
+                            ? `calc(${subtitlePrefs.verticalPosition}% + ${isFullscreen ? '4.5rem' : '3.5rem'})`
+                            : `calc(${subtitlePrefs.verticalPosition}% + 0.75rem)`,
+                    }}
                 >
-                    {activeCueTexts.map((cueText, idx) => (
-                        <span
-                            key={`${idx}-${cueText}`}
-                            className={`max-w-[90%] whitespace-pre-line rounded-md bg-black/75 font-semibold leading-snug text-white shadow-[0_2px_8px_rgba(0,0,0,0.85)] ${
-                                isFullscreen
-                                    ? 'px-2.5 py-0.5 md:px-3 md:py-1'
-                                    : isMobileShell()
-                                        ? 'px-2 py-0.5 text-[11px] md:px-3 md:py-1 md:text-[17px]'
-                                        : 'px-2.5 py-0.5 text-[15px]'
-                            }`}
-                            style={{
-                                textShadow: '0 1px 3px rgba(0,0,0,0.95)',
-                                ...(isFullscreen
-                                    ? {
-                                        fontSize: isMobileShell()
-                                            ? 'clamp(13px, 3.4vh, 22px)'
-                                            : 'clamp(16px, 2.5vh, 21px)',
-                                    }
-                                    : {}),
-                            }}
-                        >
-                            {cueText}
-                        </span>
-                    ))}
+                    {activeCueTexts.map((cueText, idx) => {
+                        const baseFontPx = isFullscreen
+                            ? (isMobileShell() ? 18 : 20)
+                            : (isMobileShell() ? (typeof window !== 'undefined' && window.innerWidth >= 768 ? 17 : 12) : 15);
+                        return (
+                            <span
+                                key={`${idx}-${cueText}`}
+                                className={`max-w-[90%] whitespace-pre-line rounded-md leading-snug ${
+                                    isFullscreen
+                                        ? 'px-2.5 py-0.5 md:px-3 md:py-1'
+                                        : 'px-2 py-0.5 md:px-3 md:py-1'
+                                }`}
+                                style={buildSubtitleCueStyle(subtitlePrefs, baseFontPx)}
+                            >
+                                {cueText}
+                            </span>
+                        );
+                    })}
                 </div>
             )}
 
@@ -1590,12 +1834,18 @@ export default function CustomVideoControls({
                                                 event.stopPropagation();
                                                 setShowSettings(false);
                                                 setShowServerMenu(false);
+                                                if (useSheet) {
+                                                    setShowSubtitleMenu(false);
+                                                    setSheetInitialView('Subtitles');
+                                                    setSheetOpen(true);
+                                                    return;
+                                                }
                                                 setShowSubtitleMenu((visible) => !visible);
                                             }}
                                             type="button"
                                             className={`p-1 drop-shadow hover:text-white active:scale-90 transition-transform cursor-pointer ${subtitlesEnabled ? 'text-white' : 'text-white/60'}`}
                                             title="Subtitles"
-                                            aria-expanded={showSubtitleMenu}
+                                            aria-expanded={showSubtitleMenu || (sheetOpen && sheetInitialView === 'Subtitles')}
                                             aria-pressed={subtitlesEnabled}
                                         >
                                             <Captions className="h-5 w-5" />
@@ -1608,8 +1858,12 @@ export default function CustomVideoControls({
                                     type="button"
                                     onClick={(e) => {
                                         e.stopPropagation();
-                                        if (useSheet) setSheetOpen(true);
-                                            else setShowSettings(!showSettings);
+                                        if (useSheet) {
+                                            setSheetInitialView('');
+                                            setSheetOpen(true);
+                                        } else {
+                                            setShowSettings(!showSettings);
+                                        }
                                         setShowSubtitleMenu(false);
                                         setShowServerMenu(false);
                                         setSettingsView('main');

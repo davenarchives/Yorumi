@@ -1,4 +1,5 @@
 import { postJson } from '../nativeHttp';
+import { isAniListRateLimited, markAniListRateLimited } from './anilistSearch';
 
 const ANILIST_GRAPHQL_URL = 'https://graphql.anilist.co';
 
@@ -53,27 +54,49 @@ const MEDIA_FIELDS = `
     countryOfOrigin synonyms
 `;
 
-const queryAniList = async <T>(query: string, variables: Record<string, unknown>) => {
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-        try {
-            const result = await postJson<GraphQLResponse<T>>(ANILIST_GRAPHQL_URL, { query, variables });
-            if (result.errors?.length) {
-                throw new Error(result.errors.map((error) => error.message || 'AniList request failed').join('; '));
-            }
-            if (!result.data) throw new Error('AniList returned no data');
-            return result.data;
-        } catch (error) {
-            lastError = error;
-            const msg = String(error || '');
-            if (attempt === 0 && (msg.includes('429') || msg.includes('502') || msg.includes('503') || msg.includes('timeout'))) {
-                await new Promise((resolve) => setTimeout(resolve, 900));
-                continue;
-            }
-            throw error;
-        }
+const mangaAniListInFlight = new Map<string, Promise<unknown>>();
+
+const queryAniList = async <T>(query: string, variables: Record<string, unknown>): Promise<T> => {
+    if (isAniListRateLimited()) {
+        throw new Error('HTTP 429 AniList rate limited');
     }
-    throw lastError;
+    const dedupeKey = `${query.trim()}|${JSON.stringify(variables)}`;
+    const existing = mangaAniListInFlight.get(dedupeKey);
+    if (existing) return existing as Promise<T>;
+
+    const task = (async () => {
+        let lastError: unknown;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            try {
+                const result = await postJson<GraphQLResponse<T>>(ANILIST_GRAPHQL_URL, { query, variables });
+                if (result.errors?.length) {
+                    throw new Error(result.errors.map((error) => error.message || 'AniList request failed').join('; '));
+                }
+                if (!result.data) throw new Error('AniList returned no data');
+                return result.data;
+            } catch (error) {
+                lastError = error;
+                const msg = String(error || '');
+                if (msg.includes('429')) {
+                    markAniListRateLimited(null);
+                    throw error;
+                }
+                if (attempt === 0 && (msg.includes('502') || msg.includes('503') || msg.includes('timeout'))) {
+                    await new Promise((resolve) => setTimeout(resolve, 800));
+                    continue;
+                }
+                throw error;
+            }
+        }
+        throw lastError;
+    })();
+
+    mangaAniListInFlight.set(dedupeKey, task);
+    try {
+        return await task;
+    } finally {
+        mangaAniListInFlight.delete(dedupeKey);
+    }
 };
 
 export type MangaListOptions = {
@@ -149,7 +172,7 @@ export const getLocalAniListMangaDetails = async (id: number): Promise<LocalAniL
                 relations {
                     edges {
                         relationType
-                        node { id title { romaji english native } coverImage { large } format }
+                        node { id title { romaji english native } coverImage { large extraLarge } format }
                     }
                 }
                 staff(perPage: 25, sort: [RELEVANCE, ID]) {

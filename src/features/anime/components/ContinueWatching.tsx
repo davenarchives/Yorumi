@@ -5,7 +5,7 @@ import type { Anime } from '../../../types/anime';
 import { buildContinueAnime } from '../../../utils/continueWatchingAnime';
 import type { WatchProgress } from '../../../utils/storage';
 import AnimeLogoImage from '../../../components/anime/AnimeLogoImage';
-import { getDisplayImageUrl } from '../../../utils/image';
+import PosterImage from '../../../components/ui/PosterImage';
 
 
 interface ContinueWatchingProps {
@@ -52,7 +52,14 @@ export default function ContinueWatching({
                     aria-label={`Continue watching ${item.animeTitle}, episode ${item.episodeNumber}`}
                 >
                     <div className="relative aspect-video overflow-hidden rounded-[14px] bg-[#14151c]">
-                        <img src={getDisplayImageUrl(item.episodeThumbnail || item.animeImage)} loading="lazy" decoding="async" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = getDisplayImageUrl(item.animeImage); }} alt="" className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]" />
+                        <PosterImage
+                            src={item.episodeThumbnail || item.animeImage}
+                            fallbackSrc={item.animeImage}
+                            alt={item.animeTitle}
+                            priority
+                            showTitleFallback={false}
+                            className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+                        />
                         <div className="pointer-events-none absolute bottom-3 left-3.5 right-6 z-10 flex items-end">
                             <AnimeLogoImage tmdbId={item.anilistId || anime.id || anime.mal_id} title={item.animeTitle} anime={{ ...anime, id: item.anilistId || anime.id, mal_id: item.malId || anime.mal_id }} preferLogo hideFallbackText size="medium" className="max-w-[72%] object-contain object-left" style={{ maxHeight: '56px' }} />
                         </div>
@@ -77,7 +84,7 @@ export default function ContinueWatching({
                 </button>
                 <button
                     type="button"
-                    className="absolute right-2 top-2 z-10 rounded-full bg-black/70 p-1.5 text-white/80 opacity-0 transition-opacity hover:bg-red-500 hover:text-white focus:opacity-100 group-hover:opacity-100"
+                    className="absolute right-2 top-2 z-10 rounded-full bg-black/75 p-1.5 text-white/85 opacity-80 md:opacity-0 transition-opacity hover:bg-red-500 hover:text-white focus:opacity-100 md:group-hover:opacity-100"
                     onClick={() => onRemove(item.animeId)}
                     aria-label={`Remove ${item.animeTitle} from history`}
                     title="Remove from history"

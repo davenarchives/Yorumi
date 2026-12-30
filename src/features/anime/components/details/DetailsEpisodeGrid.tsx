@@ -93,16 +93,46 @@ const formatEpisodeDuration = (epDuration?: string, animeDuration?: string, isMo
 
 type ThumbnailProps = { src?: string; fallback?: string; priority?: boolean };
 
+const sharedThumbCallbacks = new WeakMap<Element, () => void>();
+let sharedThumbObserver: IntersectionObserver | null = null;
+const getSharedThumbObserver = (): IntersectionObserver | null => {
+    if (typeof window === 'undefined' || !window.IntersectionObserver) return null;
+    if (!sharedThumbObserver) {
+        sharedThumbObserver = new IntersectionObserver(
+            (entries) => {
+                for (const entry of entries) {
+                    if (!entry.isIntersecting) continue;
+                    const cb = sharedThumbCallbacks.get(entry.target);
+                    if (cb) {
+                        sharedThumbCallbacks.delete(entry.target);
+                        sharedThumbObserver?.unobserve(entry.target);
+                        cb();
+                    }
+                }
+            },
+            { rootMargin: '180px' }
+        );
+    }
+    return sharedThumbObserver;
+};
+
 function EpisodeThumbnail(props: ThumbnailProps) {
     const slot = useRef<HTMLDivElement>(null);
     const [visible, setVisible] = useState(() => Boolean(props.priority) || !window.IntersectionObserver);
     useEffect(() => {
-        if (visible || !slot.current) return;
-        const observer = new IntersectionObserver(([entry]) => {
-            if (entry.isIntersecting) setVisible(true);
-        }, { rootMargin: '180px' });
-        observer.observe(slot.current);
-        return () => observer.disconnect();
+        const el = slot.current;
+        if (visible || !el) return;
+        const observer = getSharedThumbObserver();
+        if (!observer) {
+            setVisible(true);
+            return;
+        }
+        sharedThumbCallbacks.set(el, () => setVisible(true));
+        observer.observe(el);
+        return () => {
+            sharedThumbCallbacks.delete(el);
+            observer.unobserve(el);
+        };
     }, [visible]);
     if (!visible) return <div ref={slot} className="h-full w-full bg-[#0d0d0d]" />;
     return <VisibleThumbnail {...props} />;
@@ -116,43 +146,31 @@ function VisibleThumbnail({ src, fallback, priority = false }: ThumbnailProps) {
     const [cachedSrc, setCachedSrc] = useState<string | null>(null);
     const [cachedFallback, setCachedFallback] = useState<string | null>(null);
 
-    // Hydrate from offline cache first; when online, persist thumbnail to offline cache automatically
+    // Online: let the browser HTTP cache load network thumbnails directly (avoids 2x fetch & blob-swap flicker).
+    // Offline: hydrate from our persisted CacheStorage/IndexedDB offline image store.
     useEffect(() => {
         let cancelled = false;
         setFailed(false);
         setUseFallback(false);
         setLoaded(false);
         setCachedSrc(null);
+        setCachedFallback(null);
+
+        if (isOnline) return;
 
         if (src) {
-            void getCachedImage(src).then(async (hit) => {
-                if (cancelled) return;
-                if (hit) {
+            void getCachedImage(src).then((hit) => {
+                if (!cancelled && hit) {
                     setCachedSrc(hit);
                     setLoaded(true);
-                    return;
-                }
-                if (isOnline) {
-                    const saved = await cacheImage(src);
-                    if (!cancelled && saved && saved !== src) {
-                        setCachedSrc(saved);
-                    }
                 }
             });
         }
 
         if (fallback) {
-            void getCachedImage(fallback).then(async (hit) => {
-                if (cancelled) return;
-                if (hit) {
+            void getCachedImage(fallback).then((hit) => {
+                if (!cancelled && hit) {
                     setCachedFallback(hit);
-                    return;
-                }
-                if (isOnline) {
-                    const saved = await cacheImage(fallback);
-                    if (!cancelled && saved && saved !== fallback) {
-                        setCachedFallback(saved);
-                    }
                 }
             });
         }
@@ -547,13 +565,15 @@ export default function DetailsEpisodeGrid({
                     throw new Error(`${audio === 'dub' ? 'Dub' : 'Sub'} unavailable for this episode. Try another audio option.`);
                 }
 
-                // Persist episode thumbnail & title for offline viewing
+                // Persist episode thumbnail & title for offline viewing and cache image bytes
+                const epThumbUrl = ep.thumbnail || ep.snapshot || fallbackCoverImage;
                 downloadService.saveOfflineEpisodeThumbnail(animeId, animeTitle || 'Anime', epNum, {
                     title: ep.title,
-                    thumbnail: ep.thumbnail || ep.snapshot || fallbackCoverImage,
+                    thumbnail: epThumbUrl,
                     overview: ep.overview,
                     airDate: ep.airDate || undefined,
                 });
+                if (epThumbUrl) void cacheImage(epThumbUrl).catch(() => undefined);
 
                 if (!reservation(epNum, 'claim')) return;
                 let lastError: unknown = null;
@@ -696,6 +716,19 @@ export default function DetailsEpisodeGrid({
     const activeSeasonLabel = seasonChips.length <= 1 && !/\b(?:season|cour|part)\s*\d+\b/i.test(compactSeasonLabel)
         ? `Season ${activeSeasonChip?.tmdbSeasonNumber || 1}`
         : arcLabel || compactSeasonLabel || 'Season 1';
+
+    const handleCancelDownload = useCallback((num: number) => {
+        setResolvingEpisodes((prev) => {
+            const next = new Set(prev);
+            next.delete(num);
+            return next;
+        });
+        cancelDownload(animeId, num, animeTitle);
+    }, [animeId, animeTitle, cancelDownload]);
+
+    const handleDeleteDownload = useCallback((num: number) => {
+        deleteDownload(animeId, num);
+    }, [animeId, deleteDownload]);
 
     return (
         <div className="pt-1">
@@ -896,7 +929,7 @@ export default function DetailsEpisodeGrid({
 
                             return (
                                 <EpisodeCard
-                                    key={`${ep.tmdbSeason || 'ep'}-${ep.tmdbEpisode || ep.episodeNumber}-${ep.playbackEpisodeNumber || ''}`}
+                                    key={`${animeId}-${ep.tmdbSeason || 'ep'}-${ep.tmdbEpisode || ep.episodeNumber}-${ep.playbackEpisodeNumber || ''}`}
                                     episode={ep}
                                     isWatched={isWatched}
                                     isActive={isActive}
@@ -905,15 +938,8 @@ export default function DetailsEpisodeGrid({
                                     animeDuration={animeDuration}
                                     onEpisodeClick={onEpisodeClick}
                                     onDownload={handleDownloadEpisode}
-                                    onCancelDownload={(num) => {
-                                        setResolvingEpisodes((prev) => {
-                                            const next = new Set(prev);
-                                            next.delete(num);
-                                            return next;
-                                        });
-                                        cancelDownload(animeId, num, animeTitle);
-                                    }}
-                                    onDeleteDownload={(num) => deleteDownload(animeId, num)}
+                                    onCancelDownload={handleCancelDownload}
+                                    onDeleteDownload={handleDeleteDownload}
                                     isDownloaded={isDownloaded}
                                     downloadProgress={progressInfo?.progress || 0}
                                     isDownloading={isDownloading}

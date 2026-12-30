@@ -1,5 +1,6 @@
 import { findWatchResume, useWatchHistory } from '../hooks/useContinueWatching';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { useAppPrefs } from '../utils/appPrefs';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useAnime } from '../hooks/useAnime';
@@ -7,13 +8,14 @@ import { useWatchList } from '../hooks/useWatchList';
 import { useFavoriteAnime } from '../hooks/useFavoriteAnime';
 import { useDownloads } from '../hooks/useDownloads';
 import { downloadService, isDownloadTitleMatch, isDownloadAnimeIdMatch } from '../services/downloadService';
+import { filterAnimeEpisodesForOffline, isPlayableAnimeDownload } from '../utils/offlineFiltering';
 import type { Anime, Episode } from '../types/anime';
 import type { WatchListItem } from '../utils/storage';
 import { animeService } from '../services/animeService';
 import { tmdbService, type TmdbSeason, type TmdbEpisode } from '../services/tmdbService';
 import { episodeMetadataService, type AnimeMetadataPayload } from '../services/episodeMetadataService';
 import { animeMappingService, type CanonicalAnimeMapping } from '../services/animeMappingService';
-import { isNativeMobile } from '../platform/runtime';
+import { isMobileShell, isNativeMobile } from '../platform/runtime';
 import { setLocalStorageWithCleanup } from '../utils/localStorageQuota';
 import { getDisplayImageUrl } from '../utils/image';
 import { getEpisodeWatchKey, getPlaybackEpisodeNumber } from '../utils/episodeWatchKey';
@@ -524,8 +526,7 @@ function AnimeDetailsPageContent({
             onBack();
             return;
         }
-        if (isNativeMobile()) navigate('/', { replace: true });
-        else if (((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0) navigate(-1);
+        if (((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0) navigate(-1);
         else navigate('/', { replace: true });
     }, [navigate, onBack]);
 
@@ -537,6 +538,7 @@ function AnimeDetailsPageContent({
     const { downloads } = useDownloads();
     const handleAnimeClickRef = useRef(animeHook.handleAnimeClick);
     const online = useOnlineStatus();
+    const { downloadedOnly } = useAppPrefs();
     const wasOnline = useRef(online);
     const loadedDetailsRouteRef = useRef<string | null>(null);
     const breadcrumbParent = typeof location.state?.breadcrumbParent === 'string'
@@ -1429,6 +1431,7 @@ function AnimeDetailsPageContent({
 
     const matchingDownloads = useMemo(() => {
         return downloads.filter((d) => {
+            if (!isPlayableAnimeDownload(d)) return false;
             if (targetRouteStr && isDownloadAnimeIdMatch(d.animeId, targetRouteStr, currentRouteRef?.id)) return true;
             if (lookupTitle && isDownloadTitleMatch(d.animeTitle, lookupTitle)) {
                 if (isDifferentNumericId(d.animeId, targetRouteStr)) return false;
@@ -1602,12 +1605,23 @@ function AnimeDetailsPageContent({
             if (epNum > 0) {
                 episodeThumbs[epNum] = {
                     title: ep.name || undefined,
-                    thumbnail: ep.still_path ? tmdbService.imgUrl(ep.still_path, 'original') : undefined,
+                    thumbnail: ep.still_path ? tmdbService.imgUrl(ep.still_path, 'w500') : undefined,
                     overview: ep.overview || undefined,
                     airDate: ep.air_date || undefined,
                 };
             }
         });
+
+        if (isMovieAnime(target)) {
+            const movieThumb = cachedBackdrop || target.anilist_banner_image || episodeThumbs[1]?.thumbnail || poster || undefined;
+            if (movieThumb) {
+                episodeThumbs[1] = {
+                    title: target.title_english || target.title || 'Movie',
+                    thumbnail: movieThumb,
+                    overview: target.synopsis || undefined,
+                };
+            }
+        }
 
         downloadService.saveOfflineAnimeMetadata({
             id: keyId,
@@ -1723,6 +1737,7 @@ function AnimeDetailsPageContent({
             nextParams.set('map', String(season.id));
             const destinationId = buildAnimeRouteId({ source: 'anilist', id: targetId });
             navigate(`/anime/details/${destinationId}${nextParams.size ? `?${nextParams}` : ''}`, {
+                replace: isNativeMobile(),
                 state: {
                     ...location.state,
                     anime: targetAnime,
@@ -1769,6 +1784,7 @@ function AnimeDetailsPageContent({
                 nextParams.delete('map');
                 const destinationId = buildAnimeRouteId({ source: 'anilist', id: targetId });
                 navigate(`/anime/details/${destinationId}${nextParams.size ? `?${nextParams}` : ''}`, {
+                    replace: isNativeMobile(),
                     state: {
                         ...location.state,
                         anime: targetAnime,
@@ -1805,6 +1821,7 @@ function AnimeDetailsPageContent({
 
         const destinationId = buildAnimeRouteId({ source: 'anilist', id: targetId });
         navigate(`/anime/details/${destinationId}${nextParams.size ? `?${nextParams}` : ''}`, {
+            replace: isNativeMobile(),
             state: {
                 ...location.state,
                 anime: targetAnime,
@@ -1854,7 +1871,7 @@ function AnimeDetailsPageContent({
             ? episode.episode_number
             : (activeChip?.offset || 0) + episode.episode_number;
         const playbackEpisodeNumber = absoluteEpisodeNumber;
-        const thumbnail = tmdbService.imgUrl(episode.still_path, 'original');
+        const thumbnail = tmdbService.imgUrl(episode.still_path, 'w500');
 
         return {
             session: `tmdb:${tmdbDetails?.tmdbId || 'unknown'}:${requestedTmdbSeasonNumber || 1}:${displayNumber}`,
@@ -1871,7 +1888,7 @@ function AnimeDetailsPageContent({
         };
     });
     const mappedTmdbInstantEpisodes: NormalizedEpisode[] = mappedTmdbEpisodes.map((mapped) => {
-        const thumbnail = tmdbService.imgUrl(mapped.metadata.still_path, 'original');
+        const thumbnail = tmdbService.imgUrl(mapped.metadata.still_path, 'w500');
         return {
             session: `tmdb-map:${tmdbDetails?.tmdbId || 'unknown'}:${mapped.tmdbSeason}:${mapped.tmdbEpisode}`,
             episodeNumber: String(mapped.localEpisode),
@@ -1991,15 +2008,24 @@ function AnimeDetailsPageContent({
         const isHighQualitySrc = ep.thumbnail && (
             ep.thumbnail.includes('image.tmdb.org') || ep.thumbnail.includes('artworks.thetvdb.com')
         );
+        const movieBackdropThumb = isMovie
+            ? (
+                tmdbService.getCachedBackdropForAnime(displayAnime, 'w780')
+                || tmdbService.getCachedBackdropForAnime(displayAnime, 'original')
+                || displayAnime.anilist_banner_image
+                || null
+            )
+            : null;
         const cachedThumb = cachedEp?.thumbnail && cachedEp.thumbnail !== fallbackCover ? cachedEp.thumbnail : null;
         const thumbnail = (isTmdbSeasonEpisode && isHighQualitySrc ? ep.thumbnail : null)
             || meta?.thumbnail
             || (isHighQualitySrc ? ep.thumbnail : null)
             || tmdbFallback?.thumbnail
             || tmdbFallback?.snapshot
+            || movieBackdropThumb
             || cachedThumb
-            || ep.thumbnail
-            || ep.snapshot
+            || (ep.thumbnail && ep.thumbnail !== fallbackCover ? ep.thumbnail : null)
+            || (ep.snapshot && ep.snapshot !== fallbackCover ? ep.snapshot : null)
             || fallbackCover;
         const snapshot = thumbnail;
         const overview = ep.overview || meta?.overview || tmdbFallback?.overview || cachedEp?.overview;
@@ -2062,19 +2088,11 @@ function AnimeDetailsPageContent({
 
 // matchingDownloads and isFromDownloads defined above
 
-    if ((!online || isFromDownloads) && matchingDownloads.length > 0) {
-        const downloadedEpisodeSet = new Set(matchingDownloads.map((d) => Number(d.episodeNumber)));
-        
-        const filtered = visibleEpisodes.filter((ep) => {
-            // Revert Fix 3 — use the original single-field match.
-            // The cross-season bleed is now fixed upstream in matchingDownloads.
-            const epNum = Number(ep.episodeNumber || ep.playbackEpisodeNumber);
-            return downloadedEpisodeSet.has(epNum);
-        });
-
-        if (filtered.length > 0) {
-            visibleEpisodes = filtered.map((ep) => {
-                const epNum = Number(ep.episodeNumber || ep.playbackEpisodeNumber || 0);
+    if (!online || isFromDownloads || downloadedOnly) {
+        visibleEpisodes = filterAnimeEpisodesForOffline(
+            visibleEpisodes,
+            matchingDownloads,
+            (ep, epNum) => {
                 const savedEp = offlineSavedMeta?.episodeThumbs?.[epNum];
                 return savedEp
                     ? {
@@ -2086,9 +2104,8 @@ function AnimeDetailsPageContent({
                         airDate: ep.airDate || savedEp.airDate,
                     }
                     : ep;
-            });
-        } else if (matchingDownloads.length > 0) {
-            visibleEpisodes = matchingDownloads.map((d): NormalizedEpisode => {
+            },
+            (d): NormalizedEpisode => {
                 const epNum = Number(d.episodeNumber);
                 const savedEp = offlineSavedMeta?.episodeThumbs?.[epNum];
                 const thumb = savedEp?.thumbnail || offlineSavedMeta?.poster || d.animeImage;
@@ -2102,15 +2119,8 @@ function AnimeDetailsPageContent({
                     airDate: savedEp?.airDate,
                     playbackEpisodeNumber: epNum,
                 };
-            });
-        }
-
-        // Sort ascending by episode number (1, 2, 3...)
-        visibleEpisodes.sort((a, b) => {
-            const numA = Number(a.episodeNumber || a.playbackEpisodeNumber || 0);
-            const numB = Number(b.episodeNumber || b.playbackEpisodeNumber || 0);
-            return numA - numB;
-        });
+            },
+        );
     }
 
     const hasEpisodes = visibleEpisodes.length > 0;
@@ -2173,14 +2183,14 @@ function AnimeDetailsPageContent({
             className={`anime-details-page relative z-[2] bg-[#070707] pb-20 overflow-x-hidden ${isEmbedded ? 'h-full overflow-y-auto overscroll-contain' : 'min-h-screen'}`}
             onScroll={isEmbedded ? event => setCompactToolbar(event.currentTarget.scrollTop > 96) : undefined}
         >
-            {/* Ambient Mood Background Layer (Vivarium-style moodBg) */}
-            {displayDetailsBackdrop && (
-                <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden select-none" aria-hidden="true">
+            {/* Ambient Mood Background Layer (Vivarium-style moodBg — desktop only to keep Android scroll at 60fps) */}
+            {!isMobileShell() && displayDetailsBackdrop && (
+                <div className="hidden md:block fixed inset-0 pointer-events-none z-0 overflow-hidden select-none" aria-hidden="true">
                     {/* Ambient Light Bloom Canvas: heavily blurred, highly saturated colored light */}
                     <div
                         className="absolute -inset-[20%] w-[140%] h-[140%] bg-cover bg-center bg-no-repeat"
                         style={{
-                            backgroundImage: `url(${displayDetailsBackdrop})`,
+                            backgroundImage: `url("${displayDetailsBackdrop}")`,
                             filter: 'blur(100px) saturate(2.4) brightness(1.05)',
                             transform: 'scale(1.2)',
                             opacity: 0.55,
@@ -2192,7 +2202,7 @@ function AnimeDetailsPageContent({
                 </div>
             )}
             {!searchParams.get('ep') && <div
-                className={`${isEmbedded ? 'sticky top-0 -mb-[calc(max(env(safe-area-inset-top,0px),24px)+3.5rem)]' : 'fixed inset-x-0 yorumi-mobile-details-header'} z-40 md:hidden border-b transition-colors duration-300 ${compactToolbar ? 'border-purple-400/15 bg-[#24202b]/95 backdrop-blur-xl' : 'border-transparent bg-transparent'}`}
+                className={`${isEmbedded ? 'sticky top-0 -mb-[calc(max(env(safe-area-inset-top,0px),24px)+3.5rem)]' : 'fixed inset-x-0 yorumi-mobile-details-header'} z-40 md:hidden border-b transition-colors duration-200 ${compactToolbar ? 'border-white/10 bg-[#0e0f14]/95' : 'border-transparent bg-transparent'}`}
                 style={isEmbedded ? { paddingTop: 'max(env(safe-area-inset-top, 0px), 24px)' } : undefined}
             >
                 <div className="flex h-14 items-center gap-3 px-4">

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
     ArrowLeft,
@@ -33,6 +33,7 @@ import { useContinueReading } from '../hooks/useContinueReading';
 import { useContinueLNReading } from '../hooks/useContinueLNReading';
 import { useWatchList } from '../hooks/useWatchList';
 import { useReadList } from '../hooks/useReadList';
+import PosterImage from '../components/ui/PosterImage';
 import { useLNReadList } from '../hooks/useLNReadList';
 import { useTitleLanguage } from '../context/TitleLanguageContext';
 import { useWatchlistNotifications } from '../hooks/useWatchlistNotifications';
@@ -48,61 +49,15 @@ import { deleteOfflineHistoryKey, persistOfflineHistoryKey } from '../services/o
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { cloudSyncService } from '../services/cloudSyncService';
 import { tmdbService } from '../services/tmdbService';
-import { Browser } from '@capacitor/browser';
-import { isNativeMobile, isTauri } from '../platform/runtime';
+import { isNativeMobile } from '../platform/runtime';
 import GlobalChatDrawer from '../components/shared/GlobalChatDrawer';
 import { DiscordBrandIcon } from '../components/shared/DiscordInviteModal';
+import PlaybackSettingsSection from '../components/settings/PlaybackSettingsSection';
+import AccountSettingsSection from '../components/settings/AccountSettingsSection';
+import { discordAuthService, openDiscordAuthUrl } from '../services/discordAuthService';
 
-const APP_VERSION = '5.1.1';
+const APP_VERSION = '5.1.2';
 const RECENT_SEARCHES_KEY = 'yorumi_recent_searches_global_v1';
-const DISCORD_SESSION_KEY = 'yorumi_discord_chat_session_v1';
-const DEFAULT_BRIDGE_URL = 'https://yorumibot-1.onrender.com';
-
-interface StoredDiscordSession {
-    token: string;
-    user: {
-        id: string;
-        username: string;
-        avatar?: string;
-    };
-}
-
-const readStoredDiscordSession = (): StoredDiscordSession | null => {
-    try {
-        const raw = localStorage.getItem(DISCORD_SESSION_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw) as StoredDiscordSession;
-        return parsed?.token && parsed?.user?.username ? parsed : null;
-    } catch {
-        return null;
-    }
-};
-
-const getDiscordBridgeUrl = () => {
-    const envUrl = (import.meta.env.VITE_DISCORD_CHAT_BRIDGE_URL as string | undefined)?.trim();
-    return (envUrl || DEFAULT_BRIDGE_URL).replace(/\/+$/, '');
-};
-
-const openDiscordAuthUrl = async (url: string) => {
-    if (isTauri()) {
-        try {
-            const { openUrl } = await import('@tauri-apps/plugin-opener');
-            await openUrl(url);
-            return;
-        } catch {
-            // Fall through
-        }
-    }
-    if (isNativeMobile()) {
-        try {
-            await Browser.open({ url });
-            return;
-        } catch {
-            // Fall through
-        }
-    }
-    window.open(url, '_blank', 'noopener,noreferrer');
-};
 const BACKUP_KEYS = [
     'yorumi_watch_list',
     'yorumi_read_list',
@@ -326,14 +281,12 @@ export function UpdatesPage() {
                             className="flex w-full items-center gap-3.5 py-3 text-left active:opacity-80"
                         >
                             <div className="h-[72px] w-[52px] shrink-0 overflow-hidden rounded-md bg-zinc-900">
-                                {notif.image && (
-                                    <img
-                                        src={notif.image}
-                                        alt={notif.title}
-                                        loading="lazy"
-                                        className="h-full w-full object-cover"
-                                    />
-                                )}
+                                <PosterImage
+                                    src={notif.image}
+                                    alt={notif.title}
+                                    showTitleFallback={false}
+                                    className="h-full w-full object-cover"
+                                />
                             </div>
                             <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-2">
@@ -897,29 +850,17 @@ export function HistoryPage() {
                                                 className="flex min-w-0 flex-1 items-center gap-3.5 text-left active:opacity-80"
                                             >
                                                 <div className="h-[76px] w-[54px] shrink-0 overflow-hidden rounded-md bg-zinc-900">
-                                                    {item.image ? (
-                                                        <img
-                                                            src={
-                                                                cachedPosters[item.image] ||
-                                                                (isOnline ? item.image : generateTitlePlaceholder(item.title))
-                                                            }
-                                                            alt={item.title}
-                                                            loading="lazy"
-                                                            onError={(e) => {
-                                                                const img = e.currentTarget;
-                                                                if (img.dataset.fallbackApplied) return;
-                                                                img.dataset.fallbackApplied = '1';
-                                                                img.src = generateTitlePlaceholder(item.title);
-                                                            }}
-                                                            className="h-full w-full object-cover"
-                                                        />
-                                                    ) : (
-                                                        <img
-                                                            src={generateTitlePlaceholder(item.title)}
-                                                            alt={item.title}
-                                                            className="h-full w-full object-cover"
-                                                        />
-                                                    )}
+                                                    <PosterImage
+                                                        src={
+                                                            (!isOnline && item.image && cachedPosters[item.image])
+                                                                ? cachedPosters[item.image]
+                                                                : (isOnline ? item.image : generateTitlePlaceholder(item.title))
+                                                        }
+                                                        fallbackSrc={item.image ? cachedPosters[item.image] : undefined}
+                                                        alt={item.title}
+                                                        showTitleFallback={false}
+                                                        className="h-full w-full object-cover"
+                                                    />
                                                 </div>
                                                 <div className="min-w-0 flex-1">
                                                     <p className="line-clamp-2 text-[15px] font-semibold leading-snug text-white">
@@ -1070,20 +1011,15 @@ export function DataStoragePage() {
     const { downloads: lnDownloads } = useLNDownloads();
     const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
-    const [discordSession, setDiscordSession] = useState<StoredDiscordSession | null>(readStoredDiscordSession);
-    const [signingInDiscord, setSigningInDiscord] = useState(false);
+    const discordAuth = useSyncExternalStore(
+        discordAuthService.subscribe,
+        discordAuthService.getSnapshot,
+        discordAuthService.getSnapshot,
+    );
+    const discordSession = discordAuth.session;
+    const signingInDiscord = discordAuth.phase === 'waking' || discordAuth.phase === 'waiting';
     const [syncingNow, setSyncingNow] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
-    const authPollRef = useRef<number | null>(null);
-
-    useEffect(() => {
-        const syncSession = () => setDiscordSession(readStoredDiscordSession());
-        window.addEventListener('yorumi-discord-session-updated', syncSession);
-        return () => {
-            window.removeEventListener('yorumi-discord-session-updated', syncSession);
-            if (authPollRef.current) window.clearInterval(authPollRef.current);
-        };
-    }, []);
 
     useEffect(() => {
         if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
@@ -1102,59 +1038,11 @@ export function DataStoragePage() {
     };
 
     const handleDiscordSignIn = async () => {
-        if (signingInDiscord) {
-            if (authPollRef.current) window.clearInterval(authPollRef.current);
-            authPollRef.current = null;
-            setSigningInDiscord(false);
-            return;
-        }
-        const bridgeUrl = getDiscordBridgeUrl();
-        setSigningInDiscord(true);
-        const state = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-        await openDiscordAuthUrl(`${bridgeUrl}/auth/discord/login?state=${encodeURIComponent(state)}`);
-
-        if (authPollRef.current) window.clearInterval(authPollRef.current);
-        let attempts = 0;
-        authPollRef.current = window.setInterval(async () => {
-            attempts += 1;
-            if (attempts > 80) {
-                if (authPollRef.current) window.clearInterval(authPollRef.current);
-                authPollRef.current = null;
-                setSigningInDiscord(false);
-                return;
-            }
-            try {
-                const res = await fetch(`${bridgeUrl}/auth/discord/poll?state=${encodeURIComponent(state)}`);
-                if (!res.ok) return;
-                const data = (await res.json()) as { ready?: boolean; token?: string; user?: StoredDiscordSession['user'] };
-                if (data.ready && data.token && data.user) {
-                    if (authPollRef.current) window.clearInterval(authPollRef.current);
-                    authPollRef.current = null;
-                    const nextSession: StoredDiscordSession = { token: data.token, user: data.user };
-                    setDiscordSession(nextSession);
-                    try {
-                        localStorage.setItem(DISCORD_SESSION_KEY, JSON.stringify(nextSession));
-                        window.dispatchEvent(new CustomEvent('yorumi-discord-session-updated'));
-                    } catch {
-                        // Best effort
-                    }
-                    setSigningInDiscord(false);
-                    showNotice(`Signed in as ${data.user.username} — syncing library…`);
-                }
-            } catch {
-                // Keep polling
-            }
-        }, 1500);
+        await discordAuthService.startSignIn();
     };
 
     const handleDiscordSignOut = () => {
-        setDiscordSession(null);
-        try {
-            localStorage.removeItem(DISCORD_SESSION_KEY);
-            window.dispatchEvent(new CustomEvent('yorumi-discord-session-updated'));
-        } catch {
-            // Best effort
-        }
+        discordAuthService.signOut();
         showNotice('Signed out of Discord cloud sync');
     };
 
@@ -1282,14 +1170,35 @@ export function DataStoragePage() {
                             </div>
                         </div>
                     ) : (
-                        <button
-                            type="button"
-                            onClick={() => void handleDiscordSignIn()}
-                            className="mt-3.5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#5865F2] py-2.5 text-xs font-semibold text-white active:opacity-90"
-                        >
-                            <DiscordBrandIcon className="h-4 w-4" />
-                            {signingInDiscord ? 'Waiting for Discord… (Tap to cancel)' : 'Log in with Discord'}
-                        </button>
+                        <div className="mt-3.5 space-y-2">
+                            {discordAuth.error && (
+                                <p className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-300">
+                                    {discordAuth.error}
+                                </p>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => void handleDiscordSignIn()}
+                                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#5865F2] py-2.5 text-xs font-semibold text-white active:opacity-90"
+                            >
+                                <DiscordBrandIcon className="h-4 w-4" />
+                                {discordAuth.phase === 'waking'
+                                    ? 'Connecting to Discord…'
+                                    : signingInDiscord
+                                        ? 'Waiting for Discord… (Tap to cancel)'
+                                        : 'Log in with Discord'}
+                            </button>
+                            {signingInDiscord && discordAuth.authUrl && (
+                                <button
+                                    type="button"
+                                    onClick={() => void openDiscordAuthUrl(discordAuth.authUrl!)}
+                                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-white/[0.06] py-2 text-[11px] font-semibold text-zinc-300 hover:bg-white/10"
+                                >
+                                    <ExternalLink className="h-3.5 w-3.5" />
+                                    <span>Browser didn&apos;t open? Tap to open Discord</span>
+                                </button>
+                            )}
+                        </div>
                     )}
                 </div>
 
@@ -1444,6 +1353,8 @@ export function SettingsPage() {
                     </div>
                 )}
 
+                <AccountSettingsSection />
+
                 <div className="rounded-2xl border border-white/[0.08] bg-[#141414] p-4">
                     <p className="text-sm font-semibold text-white">Title language</p>
                     <p className="mt-0.5 text-xs text-zinc-400">
@@ -1495,6 +1406,8 @@ export function SettingsPage() {
                         <SwitchPill checked={incognitoMode} />
                     </button>
                 </div>
+
+                <PlaybackSettingsSection />
 
                 <div className="rounded-2xl border border-white/[0.08] bg-[#141414] p-4">
                     <div className="flex items-center justify-between gap-2">

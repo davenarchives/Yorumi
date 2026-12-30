@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Send, X, Smile, Play, LogOut, ArrowLeft } from 'lucide-react';
-import { Browser } from '@capacitor/browser';
-import { isNativeMobile, isTauri } from '../../platform/runtime';
+import { discordAuthService, getDiscordBridgeUrl } from '../../services/discordAuthService';
 
 export interface NowWatchingRef {
     label: string;
@@ -20,24 +19,11 @@ export interface GlobalChatMessage {
     fromDiscord?: boolean;
 }
 
-interface DiscordChatSession {
-    token: string;
-    user: {
-        id: string;
-        username: string;
-        handle?: string;
-        avatar?: string;
-    };
-}
-
 interface GlobalChatDrawerProps {
     isOpen: boolean;
     onClose: () => void;
     asPage?: boolean;
 }
-
-const DEFAULT_BRIDGE_URL = 'https://yorumibot-1.onrender.com';
-const DISCORD_SESSION_KEY = 'yorumi_discord_chat_session_v1';
 
 const USERNAME_PALETTE = [
     '#86efac', // mint green
@@ -61,45 +47,10 @@ const getAuthorColor = (author: string, roleColor?: string): string => {
     return USERNAME_PALETTE[Math.abs(hash) % USERNAME_PALETTE.length];
 };
 
-const getBridgeUrl = () => {
-    const envUrl = (import.meta.env.VITE_DISCORD_CHAT_BRIDGE_URL as string | undefined)?.trim();
-    return (envUrl || DEFAULT_BRIDGE_URL).replace(/\/+$/, '');
-};
-
-const readDiscordSession = (): DiscordChatSession | null => {
-    try {
-        const raw = localStorage.getItem(DISCORD_SESSION_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw) as DiscordChatSession;
-        return parsed?.token && parsed?.user?.username ? parsed : null;
-    } catch {
-        return null;
-    }
-};
+const getBridgeUrl = getDiscordBridgeUrl;
 
 const formatTimestamp = (ts: number) =>
     new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-const openExternalUrl = async (url: string) => {
-    if (isTauri()) {
-        try {
-            const { openUrl } = await import('@tauri-apps/plugin-opener');
-            await openUrl(url);
-            return;
-        } catch (err) {
-            console.warn('[GlobalChat] Tauri openUrl failed:', err);
-        }
-    }
-    if (isNativeMobile()) {
-        try {
-            await Browser.open({ url });
-            return;
-        } catch (err) {
-            console.warn('[GlobalChat] Capacitor Browser.open failed:', err);
-        }
-    }
-    window.open(url, '_blank', 'noopener,noreferrer');
-};
 
 const formatPlaybackTime = (seconds: number): string => {
     const total = Math.max(0, Math.floor(seconds));
@@ -141,8 +92,13 @@ const getLiveNowWatching = (): NowWatchingRef | undefined => {
 export default function GlobalChatDrawer({ isOpen, onClose, asPage = false }: GlobalChatDrawerProps) {
     const navigate = useNavigate();
     const bridgeUrl = getBridgeUrl();
-    const [session, setSession] = useState<DiscordChatSession | null>(readDiscordSession);
-    const [signingIn, setSigningIn] = useState(false);
+    const discordAuth = useSyncExternalStore(
+        discordAuthService.subscribe,
+        discordAuthService.getSnapshot,
+        discordAuthService.getSnapshot,
+    );
+    const session = discordAuth.session;
+    const signingIn = discordAuth.phase === 'waking' || discordAuth.phase === 'waiting';
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
     const [messages, setMessages] = useState<GlobalChatMessage[]>([]);
     const [input, setInput] = useState('');
@@ -150,7 +106,6 @@ export default function GlobalChatDrawer({ isOpen, onClose, asPage = false }: Gl
     const [sending, setSending] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const bottomRef = useRef<HTMLDivElement>(null);
-    const authPollRef = useRef<number | null>(null);
 
     const fetchHistory = useCallback(async (url: string) => {
         if (!url) return;
@@ -168,6 +123,23 @@ export default function GlobalChatDrawer({ isOpen, onClose, asPage = false }: Gl
             setLoading(false);
         }
     }, []);
+
+    useEffect(() => {
+        if (!isOpen || asPage) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') onClose();
+        };
+        const onNativeBack = (e: Event) => {
+            e.stopImmediatePropagation();
+            onClose();
+        };
+        window.addEventListener('keydown', onKeyDown);
+        window.addEventListener('yorumi-native-back', onNativeBack, true);
+        return () => {
+            window.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('yorumi-native-back', onNativeBack, true);
+        };
+    }, [asPage, isOpen, onClose]);
 
     useEffect(() => {
         if (!isOpen || !bridgeUrl) return;
@@ -231,70 +203,18 @@ export default function GlobalChatDrawer({ isOpen, onClose, asPage = false }: Gl
     }, [isOpen, bridgeUrl, fetchHistory]);
 
     useEffect(() => {
-        return () => {
-            if (authPollRef.current) window.clearInterval(authPollRef.current);
-        };
-    }, []);
-
-    useEffect(() => {
         if (isOpen) {
             bottomRef.current?.scrollIntoView({ behavior: 'auto' });
         }
     }, [messages, isOpen]);
 
     const handleDiscordSignIn = async () => {
-        if (signingIn) {
-            if (authPollRef.current) window.clearInterval(authPollRef.current);
-            authPollRef.current = null;
-            setSigningIn(false);
-            return;
-        }
-        setSigningIn(true);
         setError(null);
-        const state = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-        await openExternalUrl(`${bridgeUrl}/auth/discord/login?state=${encodeURIComponent(state)}`);
-
-        if (authPollRef.current) window.clearInterval(authPollRef.current);
-        let attempts = 0;
-        authPollRef.current = window.setInterval(async () => {
-            attempts += 1;
-            if (attempts > 80) {
-                if (authPollRef.current) window.clearInterval(authPollRef.current);
-                authPollRef.current = null;
-                setSigningIn(false);
-                return;
-            }
-            try {
-                const res = await fetch(`${bridgeUrl}/auth/discord/poll?state=${encodeURIComponent(state)}`);
-                if (!res.ok) return;
-                const data = (await res.json()) as { ready?: boolean; token?: string; user?: DiscordChatSession['user'] };
-                if (data.ready && data.token && data.user) {
-                    if (authPollRef.current) window.clearInterval(authPollRef.current);
-                    authPollRef.current = null;
-                    const nextSession: DiscordChatSession = { token: data.token, user: data.user };
-                    setSession(nextSession);
-                    try {
-                        localStorage.setItem(DISCORD_SESSION_KEY, JSON.stringify(nextSession));
-                        window.dispatchEvent(new CustomEvent('yorumi-discord-session-updated'));
-                    } catch {
-                        // Best effort
-                    }
-                    setSigningIn(false);
-                }
-            } catch {
-                // Keep polling until timeout
-            }
-        }, 1500);
+        await discordAuthService.startSignIn();
     };
 
     const handleSignOut = () => {
-        setSession(null);
-        try {
-            localStorage.removeItem(DISCORD_SESSION_KEY);
-            window.dispatchEvent(new CustomEvent('yorumi-discord-session-updated'));
-        } catch {
-            // Best effort
-        }
+        discordAuthService.signOut();
     };
 
     const handleSend = async (e: React.FormEvent) => {

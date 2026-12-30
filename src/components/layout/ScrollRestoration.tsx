@@ -27,6 +27,8 @@ export default function ScrollRestoration() {
         }
         observer.observe(document.body);
         restore();
+        // Never leave restoring active indefinitely if the saved height shrank (e.g. after deleting items)
+        const maxRestoreTimer = window.setTimeout(stop, 700);
         const save = () => {
             if (!restoring) scrollPositions.current[key] = window.scrollY;
         };
@@ -34,6 +36,7 @@ export default function ScrollRestoration() {
         for (const event of inputs) window.addEventListener(event, stop, { passive: true });
         window.addEventListener('scroll', save, { passive: true });
         return () => {
+            window.clearTimeout(maxRestoreTimer);
             stop();
             document.documentElement.style.overflowAnchor = previousAnchor;
             for (const event of inputs) window.removeEventListener(event, stop);

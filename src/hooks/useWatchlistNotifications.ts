@@ -150,7 +150,14 @@ export function useWatchlistNotifications() {
     const [seenMap, setSeenMap] = useState<Record<string, number>>(() => readSeenMap());
     const [loading, setLoading] = useState(false);
     const lastFetchedKeyRef = useRef<string>('');
-    const lastFetchedAtRef = useRef<number>(0);
+    const lastFetchedAtRef = useRef<number>((() => {
+        try {
+            const cached = JSON.parse(localStorage.getItem(CACHE_STORAGE_KEY) || 'null') as { timestamp?: number } | null;
+            return Number(cached?.timestamp || 0);
+        } catch {
+            return 0;
+        }
+    })());
 
     const watchlistAnilistIds = useMemo(() => {
         const ids = new Set<number>();
@@ -188,7 +195,8 @@ export function useWatchlistNotifications() {
             return;
         }
         const now = Date.now();
-        if (!force && lastFetchedKeyRef.current === idsKey && now - lastFetchedAtRef.current < CACHE_TTL_MS) {
+        if (!force && (lastFetchedKeyRef.current === idsKey || lastFetchedKeyRef.current === '') && now - lastFetchedAtRef.current < CACHE_TTL_MS) {
+            lastFetchedKeyRef.current = idsKey;
             return;
         }
 
@@ -277,11 +285,17 @@ export function useWatchlistNotifications() {
     }, [idsKey, watchlistAnilistIds, readingAnilistIds]);
 
     useEffect(() => {
-        void refresh(false);
+        // Defer initial network refresh so cold-start Home requests aren't competing with AniList notification polls
+        const kickoff = window.setTimeout(() => {
+            void refresh(false);
+        }, 6000);
         const timer = window.setInterval(() => {
             void refresh(true);
         }, POLL_INTERVAL_MS);
-        return () => window.clearInterval(timer);
+        return () => {
+            window.clearTimeout(kickoff);
+            window.clearInterval(timer);
+        };
     }, [refresh]);
 
     const notifications = useMemo<WatchlistEpisodeNotification[]>(() => {

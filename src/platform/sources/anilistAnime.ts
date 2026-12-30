@@ -1,5 +1,6 @@
 import { getHomeSeason } from '../../utils/animeSeason';
 import { postJson } from '../nativeHttp';
+import { isAniListRateLimited, markAniListRateLimited } from './anilistSearch';
 
 const ANILIST_GRAPHQL_URL = 'https://graphql.anilist.co';
 
@@ -102,9 +103,12 @@ const queryAniList = async <T>(query: string, variables: Record<string, unknown>
     }
 
     const promise = (async () => {
+        if (isAniListRateLimited()) {
+            throw new Error('HTTP 429 AniList rate limited');
+        }
         let lastError: unknown;
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-            await waitForAniListSlot(attempt === 0 ? 200 : 1200);
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            await waitForAniListSlot(attempt === 0 ? 150 : 900);
             try {
                 const result = await postJson<GraphQLResponse<T>>(ANILIST_GRAPHQL_URL, { query, variables });
                 if (result.errors?.length) {
@@ -115,9 +119,13 @@ const queryAniList = async <T>(query: string, variables: Record<string, unknown>
             } catch (error) {
                 lastError = error;
                 const msg = String(error || '');
-                const retryable = msg.includes('429') || msg.includes('502') || msg.includes('503') || msg.includes('timeout') || msg.includes('Failed to fetch');
-                if (attempt < 2 && retryable) {
-                    await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 1500 : 3000));
+                if (msg.includes('429')) {
+                    markAniListRateLimited(null);
+                    throw error;
+                }
+                const retryable = msg.includes('502') || msg.includes('503') || msg.includes('timeout') || msg.includes('Failed to fetch');
+                if (attempt === 0 && retryable) {
+                    await new Promise((resolve) => setTimeout(resolve, 900));
                     continue;
                 }
                 throw error;

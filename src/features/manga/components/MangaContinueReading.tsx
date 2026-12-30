@@ -1,4 +1,5 @@
 import CatalogBackButton from '../../../components/ui/CatalogBackButton';
+import PosterImage from '../../../components/ui/PosterImage';
 import { X } from 'lucide-react';
 import Carousel from '../../../components/ui/Carousel';
 import type { ReadProgress } from '../../../utils/storage';
@@ -45,10 +46,11 @@ export default function MangaContinueReading({
                             className="relative group cursor-pointer"
                             onClick={() => onReadClick(item.mangaId, item.mangaTitle, item.chapterNumber)}
                         >
-                            <div className="relative aspect-[3/4] rounded-xl overflow-hidden mb-3 shadow-lg border border-white/5 transition-colors">
-                                <img
+                            <div className="relative aspect-[3/4] rounded-xl overflow-hidden mb-3 shadow-lg border border-white/5 bg-[#14151c] transition-colors">
+                                <PosterImage
                                     src={item.mangaImage}
                                     alt={item.mangaTitle}
+                                    priority
                                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                                 />
                                 <div className="absolute inset-0 bg-black/40 group-hover:bg-black/20 transition-colors flex items-center justify-center">
@@ -87,10 +89,11 @@ export default function MangaContinueReading({
                     className="relative group h-full flex-[0_0_150px] sm:flex-[0_0_170px] md:flex-[0_0_190px]"
                     onClick={() => onReadClick(item.mangaId, item.mangaTitle, item.chapterNumber)}
                 >
-                    <div className="relative aspect-[3/4] rounded-xl overflow-hidden mb-3 shadow-lg border border-white/5 transition-colors cursor-pointer">
-                        <img
+                    <div className="relative aspect-[3/4] rounded-xl overflow-hidden mb-3 shadow-lg border border-white/5 bg-[#14151c] transition-colors cursor-pointer">
+                        <PosterImage
                             src={item.mangaImage}
                             alt={item.mangaTitle}
+                            priority
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                         />
                         <div className="absolute inset-0 bg-black/40 group-hover:bg-black/20 transition-colors flex items-center justify-center">

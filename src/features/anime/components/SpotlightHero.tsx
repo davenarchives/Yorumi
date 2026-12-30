@@ -160,7 +160,7 @@ const SpotlightHero: React.FC<SpotlightHeroProps> = ({
                     const key = getAnimeKey(anime);
                     if (!key) return null;
                     const backdropUrl = await tmdbService
-                        .getBackdropForAnime(anime, isDesktop ? 'original' : 'w1280')
+                        .getBackdropForAnime(anime, 'w1280')
                         .catch(() => null);
                     return backdropUrl ? ([key, backdropUrl] as const) : null;
                 })
@@ -320,8 +320,10 @@ const SpotlightHero: React.FC<SpotlightHeroProps> = ({
                                         aria-hidden="true"
                                         draggable={false}
                                         decoding="async"
+                                        referrerPolicy="no-referrer"
                                         loading="eager"
                                         fetchPriority={index === selectedIndex ? 'high' : 'low'}
+                                        onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0'; }}
                                         className="h-full w-full object-cover object-top md:object-center select-none pointer-events-none"
                                     />
                                 )}

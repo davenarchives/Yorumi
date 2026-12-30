@@ -562,7 +562,7 @@ const mapTmdbSearchResultToAnime = (item: TmdbSearchResult): Anime => {
                 large_image_url: tmdbService.imgUrl(item.poster_path, 'w780'),
             },
         },
-        anilist_banner_image: tmdbService.imgUrl(item.backdrop_path, 'original'),
+        anilist_banner_image: tmdbService.imgUrl(item.backdrop_path, 'w1280'),
         synopsis: item.overview || '',
         score: item.vote_average ? Math.round(item.vote_average * 10) / 10 : 0,
         status: 'UNKNOWN',
@@ -1200,11 +1200,14 @@ export const animeService = {
         const request = (async () => {
             try {
                 const data = USES_LOCAL_SOURCES
-                    ? await getLocalAniListAnimePage({ page, perPage: limit, search: query, sort: ['SEARCH_MATCH', 'POPULARITY_DESC'] })
+                    ? await Promise.race([
+                        getLocalAniListAnimePage({ page, perPage: limit, search: query, sort: ['SEARCH_MATCH', 'POPULARITY_DESC'] }),
+                        new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('AniList search timeout')), 4000)),
+                    ])
                     : await fetchJsonWithTimeout(
                         `${API_BASE}/anilist/search?q=${encodeURIComponent(query)}&page=${page}&limit=${limit}`,
                         {},
-                        5000
+                        4000
                     ).then(async (res) => {
                         if (!res.ok) throw new Error(`Anime search failed with status ${res.status}`);
                         return res.json();

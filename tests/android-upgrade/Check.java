@@ -71,8 +71,8 @@ public final class Check extends Instrumentation {
             boolean seed = mode.equals("seed");
             String version = getTargetContext().getPackageManager().getPackageInfo("com.yorumi.app", 0).versionName;
             boolean baseline = seed || mode.equals("baseline");
-            boolean supportedBaseline = "5.0.9".equals(version) || "5.1.0".equals(version);
-            if (baseline ? !supportedBaseline : !"5.1.1".equals(version)) {
+            boolean supportedBaseline = "5.0.9".equals(version) || "5.1.0".equals(version) || "5.1.1".equals(version);
+            if (baseline ? !supportedBaseline : !"5.1.2".equals(version)) {
                 throw new Exception("Unexpected version " + version);
             }
             File root = new File(getTargetContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Yorumi");

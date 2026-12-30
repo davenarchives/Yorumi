@@ -111,7 +111,8 @@ const mapAniListToLN = (media: any): LightNovel => {
 
 const mapScraperToLN = (item: any, defaultCountry: 'KR' | 'CN' | 'JP' | string = 'KR'): LightNovel => {
     const rawImage = item.cover || item.image || '';
-    const image = rawImage ? (rawImage.startsWith('http') ? rawImage : `${rawImage.startsWith('/') ? '' : '/'}${rawImage}`) : '';
+    const resolved = rawImage ? (rawImage.startsWith('http') ? rawImage : `${rawImage.startsWith('/') ? '' : '/'}${rawImage}`) : '';
+    const image = getDisplayImageUrl(resolved);
 
     return {
         id: item.id,
@@ -356,6 +357,7 @@ export const lnService = {
                     /chinese|xianxia|wuxia|cultivation|martial.peak|reverend|mysteries|battle.through|immortal|heavens|demon|witch|avatar/i.test(`${idStr} ${scraperDetails?.title || ''}`);
                 const country = isKR ? 'KR' : isCN ? 'CN' : 'JP';
 
+                const coverImage = getDisplayImageUrl(scraperDetails?.cover || '');
                 return {
                     id: idStr,
                     mal_id: idStr,
@@ -363,8 +365,8 @@ export const lnService = {
                     title_english: scraperDetails?.title || idStr,
                     images: {
                         jpg: {
-                            image_url: scraperDetails?.cover || '',
-                            large_image_url: scraperDetails?.cover || '',
+                            image_url: coverImage,
+                            large_image_url: coverImage,
                         },
                     },
                     score: 9.0,
@@ -379,7 +381,7 @@ export const lnService = {
                     genres: scraperDetails?.genres
                         ? scraperDetails.genres.map((g, i) => (typeof g === 'string' ? { mal_id: i + 1, name: g } : g))
                         : [],
-                    bannerImage: scraperDetails?.cover || '',
+                    bannerImage: coverImage,
                 };
             }
 
@@ -651,96 +653,115 @@ export const lnService = {
     },
 
     // 11. Unified Search (AniList + Curated + Backend Scraper)
+    // Never caches empty results from failed/timed-out providers.
     async searchNovels(query: string): Promise<LightNovel[]> {
         const trimmed = query.trim();
         if (!trimmed) return [];
-        return fetchWithOfflineFallback(`ln_v4_search_unified_${trimmed}`, async () => {
-            const gqlQuery = `
-                query($search: String) {
-                    Page(page: 1, perPage: 16) {
-                        media(search: $search, type: MANGA, format: NOVEL) {
-                            id
-                            idMal
-                            title { english romaji native }
-                            synonyms
-                            coverImage { extraLarge large }
-                            description
-                            averageScore
-                            popularity
-                            status
-                            format
-                            countryOfOrigin
-                            chapters
-                            genres
-                        }
-                    }
-                }
-            `;
-
-            // Bound slow HTML scraping so fast AniList + curated results return immediately
-            const withQuickTimeout = <T,>(promise: Promise<T>, ms: number, fallback: T): Promise<T> =>
-                new Promise((resolve) => {
-                    const timer = setTimeout(() => resolve(fallback), ms);
-                    promise.then(
-                        (v) => { clearTimeout(timer); resolve(v); },
-                        () => { clearTimeout(timer); resolve(fallback); }
-                    );
-                });
-
-            // Run AniList search, bounded scraper search, and local curated list match in parallel
-            const [aniListRes, scraperRes] = await Promise.allSettled([
-                withQuickTimeout(fetchAniList(gqlQuery, { search: trimmed }), 4500, null),
-                withQuickTimeout(
-                    USES_LOCAL_SOURCES
-                        ? novelBinSource.search(trimmed)
-                        : apiClient.get(`/ln/search?q=${encodeURIComponent(trimmed)}`).then((r) => r.data?.data || []).catch(() => []),
-                    2200,
-                    []
-                ),
-            ]);
-
-            const anilistList = (aniListRes.status === 'fulfilled' && aniListRes.value?.Page?.media)
-                ? aniListRes.value.Page.media.map(mapAniListToLN)
-                : [];
-
-            // Local curated matches
-            const lowerTerm = trimmed.toLowerCase();
-            const curatedMatches = [...POPULAR_KOREAN_NOVELS, ...POPULAR_CHINESE_NOVELS].filter((item) =>
-                matchesSearchTitle(trimmed, item.title, item.title_english, item.title_romaji, item.title_native, ...(item.synonyms || [])) ||
-                (item.synopsis && item.synopsis.toLowerCase().includes(lowerTerm))
-            );
-
-            const scraperList: LightNovel[] = [];
-            if (scraperRes.status === 'fulfilled' && Array.isArray(scraperRes.value)) {
-                for (const item of scraperRes.value) {
-                    const id = item.id;
-                    const title = item.title;
-                    const isKR = /korean|manhwa|solo.leveling|omniscient|second.life|nano.machine|overgeared|ranker|mount.hua|reincarnation|hunter|gacha|estate/i.test(`${id} ${title}`);
-                    const isCN = /chinese|xianxia|wuxia|cultivation|martial.peak|reverend|mysteries|battle.through|immortal|heavens|demon|witch|avatar/i.test(`${id} ${title}`);
-                    const country = isKR ? 'KR' : isCN ? 'CN' : 'JP';
-                    scraperList.push(mapScraperToLN(item, country));
+        const cacheKey = `ln_v5_search_unified_${trimmed.toLowerCase()}`;
+        try {
+            const cached = localStorage.getItem(cacheKey);
+            if (cached) {
+                const parsed = JSON.parse(cached) as { ts?: number; data?: LightNovel[] };
+                if (Array.isArray(parsed?.data) && parsed.data.length > 0 && Date.now() - (parsed.ts || 0) < 10 * 60 * 1000) {
+                    return parsed.data;
                 }
             }
+        } catch {
+            // Ignore cache read issues
+        }
 
-            // Deduplicate and combine (Curated & Scraper first for Korean/Chinese matches, AniList for Japanese)
-            const seenKeys = new Set<string>();
-            const combined: LightNovel[] = [];
-
-            const addToList = (item: LightNovel) => {
-                const normTitle = (item.title_english || item.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-                const key = `${item.id}-${normTitle}`;
-                if (!seenKeys.has(normTitle) && !seenKeys.has(String(item.id))) {
-                    seenKeys.add(normTitle);
-                    seenKeys.add(String(item.id));
-                    combined.push(item);
+        const gqlQuery = `
+            query($search: String) {
+                Page(page: 1, perPage: 16) {
+                    media(search: $search, type: MANGA, format: NOVEL) {
+                        id
+                        idMal
+                        title { english romaji native }
+                        synonyms
+                        coverImage { extraLarge large }
+                        description
+                        averageScore
+                        popularity
+                        status
+                        format
+                        countryOfOrigin
+                        chapters
+                        genres
+                    }
                 }
-            };
+            }
+        `;
 
-            curatedMatches.forEach(addToList);
-            scraperList.forEach(addToList);
-            anilistList.forEach(addToList);
+        // Bound slow HTML scraping so fast AniList + curated results return immediately
+        const withQuickTimeout = <T,>(promise: Promise<T>, ms: number, fallback: T): Promise<T> =>
+            new Promise((resolve) => {
+                const timer = setTimeout(() => resolve(fallback), ms);
+                promise.then(
+                    (v) => { clearTimeout(timer); resolve(v); },
+                    () => { clearTimeout(timer); resolve(fallback); }
+                );
+            });
 
-            return combined;
-        });
+        // Run AniList search, bounded scraper search, and local curated list match in parallel
+        const [aniListRes, scraperRes] = await Promise.allSettled([
+            withQuickTimeout(fetchAniList(gqlQuery, { search: trimmed }), 4500, null),
+            withQuickTimeout(
+                USES_LOCAL_SOURCES
+                    ? novelBinSource.search(trimmed)
+                    : apiClient.get(`/ln/search?q=${encodeURIComponent(trimmed)}`).then((r) => r.data?.data || []).catch(() => []),
+                2500,
+                []
+            ),
+        ]);
+
+        const anilistList = (aniListRes.status === 'fulfilled' && aniListRes.value?.Page?.media)
+            ? aniListRes.value.Page.media.map(mapAniListToLN)
+            : [];
+
+        // Local curated matches
+        const lowerTerm = trimmed.toLowerCase();
+        const curatedMatches = [...POPULAR_KOREAN_NOVELS, ...POPULAR_CHINESE_NOVELS].filter((item) =>
+            matchesSearchTitle(trimmed, item.title, item.title_english, item.title_romaji, item.title_native, ...(item.synonyms || [])) ||
+            (item.synopsis && item.synopsis.toLowerCase().includes(lowerTerm))
+        );
+
+        const scraperList: LightNovel[] = [];
+        if (scraperRes.status === 'fulfilled' && Array.isArray(scraperRes.value)) {
+            for (const item of scraperRes.value) {
+                const id = item.id;
+                const title = item.title;
+                const isKR = /korean|manhwa|solo.leveling|omniscient|second.life|nano.machine|overgeared|ranker|mount.hua|reincarnation|hunter|gacha|estate/i.test(`${id} ${title}`);
+                const isCN = /chinese|xianxia|wuxia|cultivation|martial.peak|reverend|mysteries|battle.through|immortal|heavens|demon|witch|avatar/i.test(`${id} ${title}`);
+                const country = isKR ? 'KR' : isCN ? 'CN' : 'JP';
+                scraperList.push(mapScraperToLN(item, country));
+            }
+        }
+
+        // Deduplicate and combine (Curated & Scraper first for Korean/Chinese matches, AniList for Japanese)
+        const seenKeys = new Set<string>();
+        const combined: LightNovel[] = [];
+
+        const addToList = (item: LightNovel) => {
+            const normTitle = (item.title_english || item.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            if (!seenKeys.has(normTitle) && !seenKeys.has(String(item.id))) {
+                seenKeys.add(normTitle);
+                seenKeys.add(String(item.id));
+                combined.push(item);
+            }
+        };
+
+        curatedMatches.forEach(addToList);
+        scraperList.forEach(addToList);
+        anilistList.forEach(addToList);
+
+        if (combined.length > 0) {
+            try {
+                localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), data: combined }));
+            } catch {
+                // Ignore storage quota errors
+            }
+        }
+
+        return combined;
     },
 };

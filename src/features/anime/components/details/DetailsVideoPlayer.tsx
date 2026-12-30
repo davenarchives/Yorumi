@@ -308,9 +308,19 @@ export default function DetailsVideoPlayer({ animeId, animeTitle, anime, onClose
     const displaySeason = seasonNumber || fallbackEpisode?.tmdbSeason || currentEpisode?.tmdbSeason || 1;
     const displayEpisode = fallbackEpisode?.episodeNumber || currentEpisode?.episodeNumber || epNum;
 
+    useEffect(() => {
+        if (!showEpisodes) return;
+        const onNativeBack = (event: Event) => {
+            event.stopImmediatePropagation();
+            setShowEpisodes(false);
+        };
+        window.addEventListener('yorumi-native-back', onNativeBack, true);
+        return () => window.removeEventListener('yorumi-native-back', onNativeBack, true);
+    }, [showEpisodes]);
+
     if (isMobileShell()) {
         return createPortal((
-            <div id="details-video-player" className="fixed inset-0 z-[2147483620] flex flex-col overflow-hidden overscroll-none bg-black text-white" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+            <div id="details-video-player" className="fixed inset-0 z-[2147483620] flex flex-col overflow-hidden overscroll-none bg-black text-white" style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 24px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                     <div className="relative aspect-video w-full bg-black">
                         <div ref={setInlinePlayerElement} className="absolute inset-0 bg-black" />
@@ -332,7 +342,17 @@ export default function DetailsVideoPlayer({ animeId, animeTitle, anime, onClose
                                 <button
                                     key={item.id}
                                     type="button"
-                                    onClick={() => navigate(`/anime/details/al-${item.id}`)}
+                                    onClick={() => navigate(`/anime/details/al-${item.id}`, {
+                                        state: {
+                                            anime: {
+                                                id: item.id,
+                                                mal_id: 0,
+                                                title: item.title,
+                                                title_english: item.title,
+                                                images: { jpg: { image_url: item.cover, large_image_url: item.cover } },
+                                            },
+                                        },
+                                    })}
                                     className="flex w-[42vw] max-w-[170px] shrink-0 flex-col items-stretch self-start text-left group"
                                 >
                                     <div className="relative aspect-[2/3] w-full overflow-hidden rounded-[16px] bg-zinc-900 shadow-md">
@@ -341,6 +361,7 @@ export default function DetailsVideoPlayer({ animeId, animeTitle, anime, onClose
                                             alt={item.title}
                                             className="h-full w-full object-cover transition-transform duration-300 group-active:scale-95"
                                             loading="lazy"
+                                            decoding="async"
                                         />
                                     </div>
                                     <div className="mt-2 h-[2.5rem] min-h-[2.5rem] overflow-hidden">
@@ -358,8 +379,8 @@ export default function DetailsVideoPlayer({ animeId, animeTitle, anime, onClose
                 </div>
 
                 {showEpisodes && createPortal((
-                    <div className="fixed inset-0 z-[2147483647] flex flex-col bg-black/60 backdrop-blur-xl" onClick={() => setShowEpisodes(false)}>
-                        <div className="flex h-full min-h-0 flex-col px-4 pb-8" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 1rem)' }} onClick={(event) => event.stopPropagation()}>
+                    <div className="fixed inset-0 z-[2147483647] flex flex-col bg-black/85 md:bg-black/60 md:backdrop-blur-xl" onClick={() => setShowEpisodes(false)}>
+                        <div className="flex h-full min-h-0 flex-col px-4 pb-8" style={{ paddingTop: 'calc(max(env(safe-area-inset-top, 0px), 24px) + 1rem)' }} onClick={(event) => event.stopPropagation()}>
                             <div className="flex shrink-0 items-center justify-between">
                                 <h3 className="text-xl font-bold">Episodes</h3>
                                 <button type="button" onClick={() => setShowEpisodes(false)} className="grid h-10 w-10 place-items-center rounded-full border border-white/20"><X className="h-5 w-5" /></button>
@@ -371,8 +392,8 @@ export default function DetailsVideoPlayer({ animeId, animeTitle, anime, onClose
                                         const active = number === String(epNum);
                                         return (
                                             <button key={episode.session || number} type="button" onClick={() => { onEpisodeSelect?.(episode); setShowEpisodes(false); }} className={`relative w-[215px] shrink-0 snap-center overflow-hidden rounded-2xl border-2 bg-[#161616] text-left ${active ? 'border-white' : 'border-transparent'}`}>
-                                                <div className="aspect-video bg-zinc-900"><img src={episode.snapshot || (episode as any).thumbnail || playerProps.animeImage} alt="" className="h-full w-full object-cover" /></div>
-                                                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/75 to-transparent px-3 pb-3 pt-8 text-sm font-semibold"><span className="mr-2 text-zinc-400">E{episode.episodeNumber}</span>{episode.title}</div>
+                                                <div className="aspect-video bg-zinc-900"><img src={episode.snapshot || (episode as any).thumbnail || playerProps.animeImage} alt="" decoding="async" className="h-full w-full object-cover" /></div>
+                                                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/75 to-transparent px-3 pb-3 pt-8 text-sm font-semibold line-clamp-2"><span className="mr-2 text-zinc-400">E{episode.episodeNumber}</span>{episode.title}</div>
                                             </button>
                                         );
                                     })}

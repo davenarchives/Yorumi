@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { persistOfflineHistoryKey } from '../services/offlineHistoryStore';
+import { isIncognitoMode } from '../utils/appPrefs';
 
 export interface ActivityData {
     [dateString: string]: number;
@@ -43,6 +44,7 @@ export function useActivityHistory() {
     }, [reload]);
 
     const recordActivity = useCallback(async (activityKey?: string) => {
+        if (isIncognitoMode()) return;
         const date = new Date();
         const dateString = [
             date.getFullYear(),

@@ -14,7 +14,7 @@ source_paths:
 
 ## Search
 
-- `src/utils/searchIntelligence.ts` folds case, punctuation, width and Latin accents. Shared preview queries use curated alternate names and initials from known titles. A miss after expansion retries the original term. Library and curated novel filters also derive initials from the actual titles. Ranking uses provider synonyms where available.
+- `src/utils/searchIntelligence.ts` folds case, punctuation, width and Latin accents, and scores matches with `scoreSearchRelevance` (exact > alias > prefix > dynamic acronym > word boundary > partial > fuzzy). `searchApi.getInstantPreview` returns exact/prefix cached, local library, and curated matches synchronously (`0ms` via `useMemo` in `SearchPage`) while `searchAllGroupsProgressive` fires a single lean abortable AniList GraphQL query (`src/platform/sources/anilistSearch.ts`) for Anime, Manga, and Light Novels simultaneously (`3x` fewer hits against AniList's 30 req/min limit), tracks shared HTTP 429 cooldowns without `nativeHttp` double-retrying, and only runs bounded fallbacks (`searchMangaDexFallback` with official AniList `links.al` IDs, single-query MangaKatana, TMDB, and LN scrapers) when a group has fewer than 3 hits or AniList is rate-limited/unavailable. `SearchPage` cancels superseded searches via `AbortController` and decouples URL `?q=` syncing from active search effects.
 - Shared search UI lives in `src/features/search` and route pages.
 - Results must navigate with canonical provider-qualified IDs.
 - Anime search may combine sources, but ranking and exact-season ownership must survive normalization.

@@ -32,6 +32,10 @@ export interface ReadProgress {
     mangaId: string;
     chapterId: string;
     chapterNumber: string; // Chapters can be 10.5
+    pageIndex?: number; // 0-based current page index
+    totalPages?: number;
+    scrollRatio?: number; // 0..1 relative scroll offset within the current page
+    readingMode?: string;
     timestamp: number;
     lastRead: number;
     mangaTitle: string;

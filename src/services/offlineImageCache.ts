@@ -1,4 +1,4 @@
-import { isTauri } from '../platform/runtime';
+import { isNativeMobile, isTauri } from '../platform/runtime';
 import { API_BASE } from '../config/api';
 
 // Offline Image Cache using CacheStorage and IndexedDB fallback
@@ -17,17 +17,50 @@ const buildTauriImageProxyUrl = (rawUrl: string, referer?: string): string => {
 const inferImageReferer = (rawUrl: string): string | undefined => {
     try {
         const parsed = new URL(rawUrl);
-        if (/mkcdn|mangakatana/i.test(parsed.hostname)) return 'https://mangakatana.com/';
-        if (/novelfire/i.test(parsed.hostname)) return 'https://novelfire.net/';
-        if (/allnovelfull|novelbin/i.test(parsed.hostname)) return 'https://novelbin.com/';
+        const host = parsed.hostname.toLowerCase();
+        if (/mkcdn|mangakatana/.test(host)) return 'https://mangakatana.com/';
+        if (/mangadex/.test(host)) return 'https://mangadex.org/';
+        if (/novelfire/.test(host)) return 'https://novelfire.net/';
+        if (/novgo|allnovelfull|novelbin/.test(host)) return 'https://novgo.net/';
+        if (/novelcool/.test(host)) return 'https://www.novelcool.com/';
+        if (/novelbuddy/.test(host)) return 'https://novelbuddy.me/';
+        if (/youtube-anime|allanime|allmanga/.test(host)) return 'https://allmanga.to/';
         return `${parsed.origin}/`;
     } catch {
         return undefined;
     }
 };
 
+let cacheStoragePromise: Promise<Cache | null> | null = null;
+const getCacheStorage = (): Promise<Cache | null> => {
+    if (cacheStoragePromise) return cacheStoragePromise;
+    if (typeof window === 'undefined' || !('caches' in window)) {
+        return Promise.resolve(null);
+    }
+    cacheStoragePromise = window.caches.open(CACHE_NAME).catch(() => {
+        cacheStoragePromise = null;
+        return null;
+    });
+    return cacheStoragePromise;
+};
+
 let idbPromise: Promise<IDBDatabase> | null = null;
 const memoryBlobUrlMap = new Map<string, string>();
+const MAX_MEMORY_BLOB_URLS = 500;
+
+const setMemoryBlobUrl = (key: string, objectUrl: string) => {
+    if (memoryBlobUrlMap.has(key)) {
+        memoryBlobUrlMap.delete(key);
+    }
+    memoryBlobUrlMap.set(key, objectUrl);
+    // Keep up to 500 entries in map; avoid revoking mid-session because mounted <img> nodes may still display them.
+    if (memoryBlobUrlMap.size > MAX_MEMORY_BLOB_URLS) {
+        const oldestKey = memoryBlobUrlMap.keys().next().value;
+        if (oldestKey) {
+            memoryBlobUrlMap.delete(oldestKey);
+        }
+    }
+};
 
 function getIdb(): Promise<IDBDatabase> {
     if (idbPromise) return idbPromise;
@@ -66,6 +99,17 @@ export async function cacheImage(url: string): Promise<string> {
     return request;
 }
 
+const TAURI_PROXY_FIRST_HOSTS = /(?:s4\.anilist\.co|image\.tmdb\.org|artworks\.thetvdb\.com|cdn\.myanimelist\.net|media\.kitsu\.app|img1\.ak\.crunchyroll\.com|uploads\.mangadex\.org|mangakatana\.|mkcdn\.|novelfire\.|novgo\.|novelbin\.|novelcool\.|novelbuddy\.|wp\.youtube-anime\.com|images\.metahub\.space)/i;
+
+const shouldUseTauriProxyFirst = (rawUrl: string): boolean => {
+    if (!isTauri() || !/^https?:\/\//i.test(rawUrl)) return false;
+    try {
+        return TAURI_PROXY_FIRST_HOSTS.test(new URL(rawUrl).hostname);
+    } catch {
+        return false;
+    }
+};
+
 async function cacheImageOnce(url: string): Promise<string> {
     const rawUrl = String(url || '').trim();
     if (!rawUrl || rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) {
@@ -77,7 +121,12 @@ async function cacheImageOnce(url: string): Promise<string> {
     }
 
     try {
-        let response = await fetch(rawUrl, { mode: 'cors' }).catch(() => null);
+        let response: Response | null = null;
+        if (shouldUseTauriProxyFirst(rawUrl)) {
+            response = await fetch(buildTauriImageProxyUrl(rawUrl)).catch(() => null);
+        } else {
+            response = await fetch(rawUrl, { mode: 'cors' }).catch(() => null);
+        }
         if ((!response || !response.ok) && isTauri() && /^https?:\/\//i.test(rawUrl)) {
             const referer = inferImageReferer(rawUrl);
             if (referer) {
@@ -87,7 +136,11 @@ async function cacheImageOnce(url: string): Promise<string> {
                 response = await fetch(buildTauriImageProxyUrl(rawUrl)).catch(() => null);
             }
         }
-        if ((!response || !response.ok) && !isTauri() && API_BASE && /^https?:\/\//i.test(rawUrl)) {
+        if ((!response || !response.ok) && !isTauri() && isNativeMobile() && /^https?:\/\//i.test(rawUrl)) {
+            const referer = inferImageReferer(rawUrl) || '';
+            response = await fetch(`http://127.0.0.1:18765/proxy?url=${encodeURIComponent(rawUrl)}&referer=${encodeURIComponent(referer)}`).catch(() => null);
+        }
+        if ((!response || !response.ok) && !isTauri() && !isNativeMobile() && API_BASE && /^https?:\/\//i.test(rawUrl)) {
             response = await fetch(`${API_BASE}/image/proxy?url=${encodeURIComponent(rawUrl)}`).catch(() => null);
         }
         if (!response || !response.ok) return rawUrl;
@@ -95,35 +148,38 @@ async function cacheImageOnce(url: string): Promise<string> {
         const blob = await response.blob();
         if (!blob || blob.size === 0) return rawUrl;
 
-        // 1. Try CacheStorage
-        if (typeof window !== 'undefined' && 'caches' in window) {
+        // Write to CacheStorage first; only fall back to IndexedDB if CacheStorage is unavailable (avoids 2x flash I/O)
+        let persistedInCache = false;
+        const cache = await getCacheStorage();
+        if (cache) {
             try {
-                const cache = await window.caches.open(CACHE_NAME);
                 const cacheResponse = new Response(blob, {
                     headers: { 'Content-Type': blob.type || 'image/jpeg' },
                 });
                 await cache.put(rawUrl, cacheResponse);
+                persistedInCache = true;
             } catch {
-                // Continue to IndexedDB
+                // Fall back to IndexedDB
             }
         }
 
-        // 2. Try IndexedDB
-        try {
-            const db = await getIdb();
-            await new Promise<void>((resolve, reject) => {
-                const tx = db.transaction(IDB_STORE, 'readwrite');
-                const store = tx.objectStore(IDB_STORE);
-                const req = store.put(blob, rawUrl);
-                req.onsuccess = () => resolve();
-                req.onerror = () => reject(req.error);
-            });
-        } catch {
-            // Memory URL fallback
+        if (!persistedInCache) {
+            try {
+                const db = await getIdb();
+                await new Promise<void>((resolve, reject) => {
+                    const tx = db.transaction(IDB_STORE, 'readwrite');
+                    const store = tx.objectStore(IDB_STORE);
+                    const req = store.put(blob, rawUrl);
+                    req.onsuccess = () => resolve();
+                    req.onerror = () => reject(req.error);
+                });
+            } catch {
+                // Memory URL fallback
+            }
         }
 
         const objectUrl = URL.createObjectURL(blob);
-        memoryBlobUrlMap.set(rawUrl, objectUrl);
+        setMemoryBlobUrl(rawUrl, objectUrl);
         return objectUrl;
     } catch {
         return rawUrl;
@@ -150,15 +206,15 @@ async function getCachedImageOnce(url: string): Promise<string | null> {
     }
 
     // 1. Check CacheStorage
-    if (typeof window !== 'undefined' && 'caches' in window) {
+    const cache = await getCacheStorage();
+    if (cache) {
         try {
-            const cache = await window.caches.open(CACHE_NAME);
             const matched = await cache.match(rawUrl);
             if (matched) {
                 const blob = await matched.blob();
                 if (blob && blob.size > 0) {
                     const objectUrl = URL.createObjectURL(blob);
-                    memoryBlobUrlMap.set(rawUrl, objectUrl);
+                    setMemoryBlobUrl(rawUrl, objectUrl);
                     return objectUrl;
                 }
             }
@@ -180,7 +236,7 @@ async function getCachedImageOnce(url: string): Promise<string | null> {
 
         if (blob && blob.size > 0) {
             const objectUrl = URL.createObjectURL(blob);
-            memoryBlobUrlMap.set(rawUrl, objectUrl);
+            setMemoryBlobUrl(rawUrl, objectUrl);
             return objectUrl;
         }
     } catch {
@@ -233,24 +289,19 @@ export async function clearOfflineImageCache(): Promise<void> {
 }
 
 export function generateTitlePlaceholder(title: string): string {
-    const safeTitle = (title || 'Media')
+    const safeTitle = (title || 'Yorumi')
         .replace(/[<>&"]/g, '')
         .slice(0, 32);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450" viewBox="0 0 300 450">
   <defs>
     <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#18181b"/>
-      <stop offset="100%" stop-color="#09090b"/>
+      <stop offset="0%" stop-color="#181922"/>
+      <stop offset="100%" stop-color="#0d0e14"/>
     </linearGradient>
   </defs>
   <rect width="300" height="450" fill="url(#g)"/>
-  <circle cx="150" cy="190" r="44" fill="#27272a"/>
-  <path d="M142 176 L164 190 L142 204 Z" fill="#3DB4F2"/>
-  <text x="150" y="270" fill="#a1a1aa" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="600" text-anchor="middle">
+  <text x="150" y="228" fill="#71717a" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="600" text-anchor="middle">
     ${safeTitle}
-  </text>
-  <text x="150" y="295" fill="#52525b" font-family="system-ui, -apple-system, sans-serif" font-size="11" text-anchor="middle">
-    Offline Cached
   </text>
 </svg>`;
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;

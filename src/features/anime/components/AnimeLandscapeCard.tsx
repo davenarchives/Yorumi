@@ -8,7 +8,10 @@ import { getDisplayImageUrl } from '../../../utils/image';
 import { getAnimeWatchlistId } from '../../../utils/animeNavigation';
 import { tmdbService } from '../../../services/tmdbService';
 import { useWatchList } from '../../../hooks/useWatchList';
+import { useLongPress } from '../../../hooks/useLongPress';
+import { openAnimeTrailerPeek } from './AnimeTrailerPeekModal';
 import RankBadge from '../../../components/ui/RankBadge';
+import PosterImage from '../../../components/ui/PosterImage';
 
 interface AnimeLandscapeCardProps {
     anime: Anime;
@@ -16,10 +19,42 @@ interface AnimeLandscapeCardProps {
     onWatchClick?: (anime: Anime) => void;
     onMouseEnter?: (anime: Anime) => void;
     rank?: number;
+    priority?: boolean;
 }
 
 const backdropMemoryCache = new Map<string, string>();
 const backdropInFlight = new Map<string, Promise<string | null>>();
+
+// Single shared IntersectionObserver across all landscape cards (avoids creating 100+ observers on large grids).
+let sharedLandscapeObserver: IntersectionObserver | null = null;
+const landscapeObserverCallbacks = new WeakMap<Element, () => void>();
+
+const observeLandscapeVisibility = (el: Element, onVisible: () => void): (() => void) => {
+    if (typeof IntersectionObserver === 'undefined') {
+        onVisible();
+        return () => undefined;
+    }
+    if (!sharedLandscapeObserver) {
+        sharedLandscapeObserver = new IntersectionObserver(
+            (entries) => {
+                for (const entry of entries) {
+                    if (!entry.isIntersecting) continue;
+                    const cb = landscapeObserverCallbacks.get(entry.target);
+                    landscapeObserverCallbacks.delete(entry.target);
+                    sharedLandscapeObserver?.unobserve(entry.target);
+                    cb?.();
+                }
+            },
+            { rootMargin: '250px' }
+        );
+    }
+    landscapeObserverCallbacks.set(el, onVisible);
+    sharedLandscapeObserver.observe(el);
+    return () => {
+        landscapeObserverCallbacks.delete(el);
+        sharedLandscapeObserver?.unobserve(el);
+    };
+};
 
 const getAnimeKey = (anime: Anime): string =>
     String(anime.id || anime.mal_id || anime.tmdbId || anime.scraperId || anime.title || '');
@@ -118,13 +153,14 @@ const AnimeLandscapeCard: React.FC<AnimeLandscapeCardProps> = ({
     onClick,
     onMouseEnter,
     rank,
+    priority = false,
 }) => {
     const { language } = useTitleLanguage();
     const { isInWatchList, addToWatchList, removeFromWatchList } = useWatchList();
     const key = getAnimeKey(anime);
     const cardRef = useRef<HTMLDivElement>(null);
     const [isMobile] = useState(isMobileViewport);
-    const [isInView, setIsInView] = useState(() => isMobile || !key || backdropMemoryCache.has(key));
+    const [isInView, setIsInView] = useState(() => priority || isMobile || !key || backdropMemoryCache.has(key));
     const [tmdbBackdrop, setTmdbBackdrop] = useState<string | null>(() => {
         if (isMobile || !key) return null;
         return backdropMemoryCache.get(key) || tmdbService.getCachedBackdropForAnime(anime, 'w780') || null;
@@ -136,19 +172,8 @@ const AnimeLandscapeCard: React.FC<AnimeLandscapeCardProps> = ({
     useEffect(() => {
         if (isInView) return;
         const el = cardRef.current;
-        if (!el || typeof IntersectionObserver === 'undefined') return;
-
-        const observer = new IntersectionObserver(
-            (entries) => {
-                if (entries[0]?.isIntersecting) {
-                    setIsInView(true);
-                    observer.disconnect();
-                }
-            },
-            { rootMargin: '250px' }
-        );
-        observer.observe(el);
-        return () => observer.disconnect();
+        if (!el) return;
+        return observeLandscapeVisibility(el, () => setIsInView(true));
     }, [isInView]);
 
     useEffect(() => {
@@ -188,12 +213,12 @@ const AnimeLandscapeCard: React.FC<AnimeLandscapeCardProps> = ({
         '';
     const rawLandscapeImage = resolvedBackdrop || fallbackBanner;
     const imageUrl = rawLandscapeImage ? getDisplayImageUrl(rawLandscapeImage) : '';
-    const posterUrl =
-        (isMobile && window.devicePixelRatio <= 2 && anime.images?.jpg?.image_url) ||
+    const posterUrl = getDisplayImageUrl(
         anime.images?.jpg?.large_image_url ||
-        anime.images?.jpg?.image_url ||
         anime.anilist_cover_image ||
-        imageUrl;
+        anime.images?.jpg?.image_url ||
+        imageUrl
+    );
 
     const airingBadge = rank !== undefined ? null : formatAiringBadge(anime);
     const score = getNormalizedScore(anime.score);
@@ -226,11 +251,19 @@ const AnimeLandscapeCard: React.FC<AnimeLandscapeCardProps> = ({
         }
     };
 
+    const { handlers: longPressHandlers, consumeLongPressClick } = useLongPress(() => {
+        openAnimeTrailerPeek(anime);
+    });
+
     return (
         <div
             ref={cardRef}
             className="relative group cursor-pointer select-none outline-none"
-            onClick={() => onClick(anime)}
+            {...longPressHandlers}
+            onClick={() => {
+                if (consumeLongPressClick()) return;
+                onClick(anime);
+            }}
             onMouseEnter={() => onMouseEnter?.(anime)}
         >
             {/* Outer Wrapper: 2:3 portrait on mobile, 16:9 landscape on desktop */}
@@ -260,27 +293,24 @@ const AnimeLandscapeCard: React.FC<AnimeLandscapeCardProps> = ({
                     }
                 >
                     {/* Mobile portrait poster */}
-                    {posterUrl && (
-                        <img
-                            src={getDisplayImageUrl(posterUrl)}
+                    {isMobile ? (
+                        <PosterImage
+                            src={posterUrl}
+                            fallbackSrc={imageUrl || anime.images?.jpg?.image_url}
                             alt={displayTitle}
-                            className="md:hidden w-full h-full object-cover"
-                            loading="lazy"
-                            decoding="async"
-                        />
-                    )}
-                    {/* Desktop landscape banner */}
-                    {!isMobile && (imageUrl ? (
-                        <img
-                            src={imageUrl}
-                            alt={displayTitle}
-                            className="hidden md:block w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300 ease-out"
-                            loading="lazy"
-                            decoding="async"
+                            priority={priority}
+                            className="w-full h-full object-cover"
                         />
                     ) : (
-                        <div className="hidden md:block w-full h-full bg-white/5" />
-                    ))}
+                        /* Desktop landscape banner */
+                        <PosterImage
+                            src={imageUrl}
+                            fallbackSrc={fallbackBanner || posterUrl}
+                            alt={displayTitle}
+                            priority={priority}
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300 ease-out"
+                        />
+                    )}
 
                     {/* Bottom Anime Logo Overlay (desktop landscape cards only) */}
                     {!isMobile && isInView && (
@@ -328,10 +358,10 @@ const AnimeLandscapeCard: React.FC<AnimeLandscapeCardProps> = ({
                         type="button"
                         onClick={handleToggleWatchlist}
                         aria-label={inWatchList ? 'Remove from Watchlist' : 'Add to Watchlist'}
-                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full backdrop-blur-md flex items-center justify-center transition-all shadow-md active:scale-95 cursor-pointer border ${
+                        className={`w-8 h-8 rounded-full md:backdrop-blur-md flex items-center justify-center transition-colors shadow-md active:scale-95 cursor-pointer border ${
                             inWatchList
                                 ? 'bg-[#0596ff] text-white border-transparent'
-                                : 'bg-black/60 hover:bg-black/80 text-white border-white/10'
+                                : 'bg-black/75 hover:bg-black/85 text-white border-white/10'
                         }`}
                     >
                         {inWatchList ? (
@@ -369,4 +399,4 @@ const AnimeLandscapeCard: React.FC<AnimeLandscapeCardProps> = ({
     );
 };
 
-export default AnimeLandscapeCard;
+export default React.memo(AnimeLandscapeCard);

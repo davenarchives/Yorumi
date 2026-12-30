@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, BookOpen, Check, Heart, Plus } from 'lucide-react';
-import { cacheImage, getCachedImage, getDisplayImageUrl, handleImageError } from '../../../utils/image';
+import { getCachedImage, getDisplayImageUrl, handleImageError } from '../../../utils/image';
 import { useOnlineStatus } from '../../../hooks/useOnlineStatus';
+import { isMobileShell } from '../../../platform/runtime';
 
 interface ReadingDetailsHeroProps {
     title: string;
@@ -29,27 +30,16 @@ export default function ReadingDetailsHero({ title, cover, banner, synopsis, det
 
     useEffect(() => {
         let cancelled = false;
-        const resolveUrl = async (rawUrl: string | undefined, setter: (v: string | null) => void) => {
-            if (!rawUrl) {
-                setter(null);
-                return;
-            }
+        setCachedCover(null);
+        setCachedBanner(null);
+        if (isOnline) return;
+        const resolveOffline = async (rawUrl: string | undefined, setter: (v: string | null) => void) => {
+            if (!rawUrl) return;
             const hit = await getCachedImage(rawUrl).catch(() => null);
-            if (cancelled) return;
-            if (hit) {
-                setter(hit);
-                return;
-            }
-            setter(null);
-            if (isOnline) {
-                const saved = await cacheImage(rawUrl).catch(() => rawUrl);
-                if (!cancelled && saved && saved !== rawUrl) {
-                    setter(saved);
-                }
-            }
+            if (!cancelled && hit) setter(hit);
         };
-        void resolveUrl(cover, setCachedCover);
-        void resolveUrl(banner || cover, setCachedBanner);
+        void resolveOffline(cover, setCachedCover);
+        void resolveOffline(banner || cover, setCachedBanner);
         return () => {
             cancelled = true;
         };
@@ -58,24 +48,49 @@ export default function ReadingDetailsHero({ title, cover, banner, synopsis, det
     const cleanSynopsis = (synopsis || 'No synopsis available.').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
     const isLong = cleanSynopsis.length > 185;
     const displayed = !expanded && isLong ? `${cleanSynopsis.slice(0, 185).trimEnd()}...` : cleanSynopsis;
+    const hasDistinctBanner = Boolean(banner && banner !== cover);
     const image = cachedBanner || getDisplayImageUrl(banner || cover);
     const portrait = cachedCover || getDisplayImageUrl(cover);
-    const mask = 'linear-gradient(to bottom, #000 0%, #000 35%, rgba(0,0,0,.75) 58%, rgba(0,0,0,.32) 74%, rgba(0,0,0,.08) 88%, transparent 100%)';
     return <>
-        {image && <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
-            <div className="absolute -inset-[20%] bg-cover bg-center" style={{ backgroundImage: `url(${image})`, filter: 'blur(100px) saturate(2.4) brightness(1.05)', transform: 'scale(1.2)', opacity: 0.55 }} />
+        {!isMobileShell() && image && <div className="hidden md:block pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
+            <div className="absolute -inset-[20%] bg-cover bg-center" style={{ backgroundImage: `url("${image}")`, filter: 'blur(100px) saturate(2.4) brightness(1.05)', transform: 'scale(1.2)', opacity: 0.55 }} />
             <div className="absolute inset-0 bg-[#070707]/55" />
         </div>}
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-0 h-screen min-h-[640px] select-none" aria-hidden="true" style={{ maskImage: mask, WebkitMaskImage: mask }}>
-            {portrait && <div className="md:hidden absolute inset-0 bg-cover bg-top bg-no-repeat" style={{ backgroundImage: `url(${portrait})` }} />}
-            {image && <div className="hidden md:block absolute inset-0 scale-105 bg-cover bg-center bg-no-repeat blur-sm" style={{ backgroundImage: `url(${image})` }} />}
+        <div className="spotlight-track-mask pointer-events-none absolute inset-x-0 top-0 z-0 h-screen min-h-[640px] overflow-hidden select-none" aria-hidden="true">
+            {portrait && (
+                <img
+                    src={portrait}
+                    alt=""
+                    loading="eager"
+                    fetchPriority="high"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0'; }}
+                    className="md:hidden absolute inset-0 h-full w-full object-cover object-top"
+                />
+            )}
+            {image && (
+                <img
+                    src={image}
+                    alt=""
+                    loading="eager"
+                    fetchPriority="high"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0'; }}
+                    className={`hidden md:block absolute inset-0 h-full w-full object-cover object-center ${hasDistinctBanner ? '' : 'scale-105 blur-[2px] opacity-80'}`}
+                />
+            )}
             <div className="absolute inset-y-0 left-0 w-full bg-gradient-to-r from-[#070707]/90 via-[#070707]/50 to-transparent md:w-[65%]" />
             <div className="absolute inset-x-0 top-0 h-[22%] bg-gradient-to-b from-black/60 to-transparent" />
             <div className="absolute inset-y-0 right-0 w-[15%] bg-gradient-to-l from-black/45 to-transparent" />
+            <div className="md:hidden absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-[#070707] via-[#070707]/80 to-transparent" />
         </div>
         <div className="relative z-10 flex flex-col items-start gap-5 sm:flex-row sm:gap-7 md:gap-9">
             <div className="relative invisible sm:visible aspect-[2/3] w-32 shrink-0 self-start overflow-hidden rounded-[16px] bg-[#121212] shadow-2xl shadow-black/70 sm:w-40 md:w-[190px] lg:w-[205px]">
-                <img src={portrait} alt={title} className="absolute inset-0 h-full w-full object-cover" onError={(event) => handleImageError(event, title)} />
+                {portrait ? (
+                    <img src={portrait} alt={title} loading="eager" fetchPriority="high" decoding="async" referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full object-cover" onError={(event) => handleImageError(event, title)} />
+                ) : null}
             </div>
             <div className="flex min-w-0 flex-1 flex-col gap-3 pt-1 text-left">
                 <h1 className="max-w-2xl text-2xl font-extrabold leading-tight tracking-tight text-white md:text-3xl">{title}</h1>

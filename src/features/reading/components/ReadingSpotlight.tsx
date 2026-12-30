@@ -101,7 +101,7 @@ export default function ReadingSpotlight({ theme, items, onSelect, onRead, onDet
                         const itemBg = isNearby ? getDisplayImageUrl(item.banner || item.cover) : '';
                         return (
                             <div key={item.key} className="relative h-full min-w-full flex-[0_0_100%] overflow-hidden bg-[#070707]">
-                                {/* Desktop blurred backdrop */}
+                                {/* Desktop backdrop — keep real banners crisp, only softly blur portrait fallbacks */}
                                 {isDesktop && (itemBg || itemCover) && (
                                     <img
                                         src={itemBg || itemCover}
@@ -109,9 +109,11 @@ export default function ReadingSpotlight({ theme, items, onSelect, onRead, onDet
                                         aria-hidden="true"
                                         draggable={false}
                                         decoding="async"
+                                        referrerPolicy="no-referrer"
                                         loading="eager"
                                         fetchPriority={idx === selectedIndex ? 'high' : 'low'}
-                                        className="hidden md:block h-full w-full scale-105 object-cover object-center blur-sm select-none pointer-events-none"
+                                        onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0'; }}
+                                        className={`hidden md:block h-full w-full object-cover object-center select-none pointer-events-none ${item.banner && item.banner !== item.cover ? '' : 'scale-105 blur-[2px] opacity-85'}`}
                                     />
                                 )}
                                 {/* Mobile crisp poster without blur */}
@@ -122,8 +124,10 @@ export default function ReadingSpotlight({ theme, items, onSelect, onRead, onDet
                                         aria-hidden="true"
                                         draggable={false}
                                         decoding="async"
+                                        referrerPolicy="no-referrer"
                                         loading="eager"
                                         fetchPriority={idx === selectedIndex ? 'high' : 'low'}
+                                        onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0'; }}
                                         className="md:hidden h-full w-full object-cover object-top select-none pointer-events-none"
                                     />
                                 )}
@@ -153,7 +157,7 @@ export default function ReadingSpotlight({ theme, items, onSelect, onRead, onDet
                             aria-label={`Show ${items[previous].title}`}
                             className="absolute inset-0 origin-bottom -translate-x-[40%] -translate-y-5 rotate-[-8deg] scale-90 overflow-hidden rounded-xl brightness-[0.6] transition-all hover:brightness-90"
                         >
-                            <img src={getDisplayImageUrl(items[previous].cover)} alt="" className="h-full w-full object-cover" />
+                            <img src={getDisplayImageUrl(items[previous].cover)} alt="" decoding="async" referrerPolicy="no-referrer" onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0'; }} className="h-full w-full object-cover" />
                         </button>
                     );
                 })()}
@@ -166,7 +170,7 @@ export default function ReadingSpotlight({ theme, items, onSelect, onRead, onDet
                             aria-label={`Show ${items[next].title}`}
                             className="absolute inset-0 origin-bottom translate-x-[40%] -translate-y-5 rotate-[8deg] scale-90 overflow-hidden rounded-xl brightness-[0.6] transition-all hover:brightness-90"
                         >
-                            <img src={getDisplayImageUrl(items[next].cover)} alt="" className="h-full w-full object-cover" />
+                            <img src={getDisplayImageUrl(items[next].cover)} alt="" decoding="async" referrerPolicy="no-referrer" onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0'; }} className="h-full w-full object-cover" />
                         </button>
                     );
                 })()}
@@ -176,7 +180,7 @@ export default function ReadingSpotlight({ theme, items, onSelect, onRead, onDet
                     aria-label={`View ${active.title} details`}
                     className="absolute inset-0 z-10 overflow-hidden rounded-xl shadow-2xl transition-transform duration-300 hover:-translate-y-2"
                 >
-                    <img src={cover} alt="" className="h-full w-full object-cover" />
+                    <img src={cover} alt="" decoding="async" referrerPolicy="no-referrer" onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = '0'; }} className="h-full w-full object-cover" />
                 </button>
             </div>
 

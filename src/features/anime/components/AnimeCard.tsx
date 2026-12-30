@@ -11,6 +11,9 @@ import { getDisplayMetaLabel, isAnimeAiring } from '../../../utils/animeAiring';
 import CCIcon from '../../../components/ui/CCIcon';
 import { Plus, Check } from 'lucide-react';
 import { useWatchList } from '../../../hooks/useWatchList';
+import { useLongPress } from '../../../hooks/useLongPress';
+import { openAnimeTrailerPeek } from './AnimeTrailerPeekModal';
+import PosterImage from '../../../components/ui/PosterImage';
 
 interface AnimeCardProps {
     anime: Anime;
@@ -20,6 +23,7 @@ interface AnimeCardProps {
     inList?: boolean;
     onToggleList?: (anime: Anime) => void;
     disableTilt?: boolean;
+    priority?: boolean;
 }
 
 const AnimeCard: React.FC<AnimeCardProps> = ({
@@ -28,7 +32,8 @@ const AnimeCard: React.FC<AnimeCardProps> = ({
     onMouseEnter,
     inList,
     onToggleList,
-    disableTilt = false
+    disableTilt = false,
+    priority = false,
 }) => {
     const { language } = useTitleLanguage();
     const { isInWatchList, addToWatchList, removeFromWatchList } = useWatchList();
@@ -193,6 +198,10 @@ const AnimeCard: React.FC<AnimeCardProps> = ({
         setGlare(prev => ({ ...prev, opacity: 0 }));
     };
 
+    const { handlers: longPressHandlers, consumeLongPressClick } = useLongPress(() => {
+        openAnimeTrailerPeek(anime);
+    });
+
     return (
         <m.div
             ref={cardRef}
@@ -202,7 +211,11 @@ const AnimeCard: React.FC<AnimeCardProps> = ({
             whileTap={pressMotion}
             className="select-none cursor-pointer group relative z-0 hover:z-50"
             style={{ perspective: '1000px' }}
-            onClick={() => onClick(anime)}
+            {...longPressHandlers}
+            onClick={() => {
+                if (consumeLongPressClick()) return;
+                onClick(anime);
+            }}
             onMouseEnter={(e) => {
                 setIsHovered(true);
                 updatePopupSide();
@@ -225,7 +238,7 @@ const AnimeCard: React.FC<AnimeCardProps> = ({
                         : 'none'
                 }}
             >
-                <div className="relative h-full w-full overflow-hidden rounded-[16px]">
+                <div className="relative h-full w-full overflow-hidden rounded-[16px] bg-[#14151c]">
                     <div
                         className="absolute inset-0 z-30 pointer-events-none mix-blend-overlay transition-opacity duration-300"
                         style={{
@@ -234,11 +247,12 @@ const AnimeCard: React.FC<AnimeCardProps> = ({
                         }}
                     />
 
-                    <img
+                    <PosterImage
                         src={posterUrl}
+                        fallbackSrc={anime.images?.jpg?.image_url}
                         alt={displayTitle}
+                        priority={priority}
                         className="w-full h-full object-cover"
-                        loading="lazy"
                     />
 
                     <div className="absolute bottom-2 left-2 flex gap-1.5 z-10">
@@ -509,4 +523,4 @@ function capitalize(value: string) {
     return value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
 }
 
-export default AnimeCard;
+export default React.memo(AnimeCard);

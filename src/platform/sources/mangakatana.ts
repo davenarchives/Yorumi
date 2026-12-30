@@ -251,6 +251,7 @@ const isSafeTitleMatch = (query: string, item: MangaKatanaResult) => {
 const pendingDetails = new Map<string, Promise<MangaKatanaDetails>>();
 
 export const mangaKatanaSource: LocalSourceAdapter<MangaKatanaDetails, MangaPage[]> & {
+    search(query: string, options?: number | { maxQueries?: number }): Promise<MangaKatanaResult[]>;
     getChapters(id: string): Promise<MangaChapter[]>;
     getList(path: '/latest' | '/new-manga' | '/manga', page?: number): Promise<MangaKatanaList>;
     getHotUpdates(): Promise<MangaKatanaHotUpdate[]>;
@@ -259,7 +260,7 @@ export const mangaKatanaSource: LocalSourceAdapter<MangaKatanaDetails, MangaPage
     kind: 'manga',
     name: 'MangaKatana',
 
-    async search(query) {
+    async search(query: string, options?: number | { maxQueries?: number }) {
         const normalized = query.trim();
         if (!/[A-Za-z0-9]/.test(normalized)) return [];
         const cleaned = normalized
@@ -270,19 +271,20 @@ export const mangaKatanaSource: LocalSourceAdapter<MangaKatanaDetails, MangaPage
             .trim();
         const colonPrefix = normalized.split(/[:–—]/)[0]?.trim() || '';
         const keywords = cleaned.split(/\s+/).filter((word) => word.length >= 4);
+        const maxQueries = Math.max(1, Math.min(3, typeof options === 'object' && options?.maxQueries ? options.maxQueries : 3));
         const queries = [...new Set([
-            normalized,
+            maxQueries === 1 ? (cleaned || normalized) : normalized,
             cleaned !== normalized ? cleaned : '',
             colonPrefix.length >= 4 && colonPrefix !== normalized ? colonPrefix : '',
             [...keywords].sort((a, b) => b.length - a.length)[0],
-        ].filter(Boolean))].slice(0, 3);
+        ].filter(Boolean))].slice(0, maxQueries);
 
         for (const search of queries) {
             try {
                 const url = `${BASE_URL}/?search=${encodeURIComponent(search)}&search_by=book_name`;
                 await waitForMangaKatanaSearchSlot();
                 let html = await getText(url, { Referer: BASE_URL });
-                if (!html.trim()) {
+                if (!html.trim() && maxQueries > 1) {
                     await sleep(1_300);
                     lastSearchRequestAt = Date.now();
                     html = await getText(url, { Referer: BASE_URL });
