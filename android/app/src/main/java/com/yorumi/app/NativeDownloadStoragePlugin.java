@@ -1,5 +1,6 @@
 package com.yorumi.app;
 
+import android.app.Activity;
 import android.content.Intent;
 import android.util.AtomicFile;
 import java.security.MessageDigest;
@@ -935,13 +936,17 @@ public class NativeDownloadStoragePlugin extends Plugin {
                     PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
                         PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                     params.setAppPackageName(getContext().getPackageName());
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                    }
                     if (total > 0) params.setSize(total);
+                    long expectedSize = total > 0 ? total : -1L;
                     sessionId = installer.createSession(params);
                     try (PackageInstaller.Session session = installer.openSession(sessionId)) {
                         long downloaded = 0;
                         int lastPercent = -1;
                         try (InputStream in = body.byteStream();
-                             OutputStream out = session.openWrite("base.apk", 0, total)) {
+                             OutputStream out = session.openWrite("base.apk", 0, expectedSize)) {
                             byte[] buf = new byte[BUFFER_SIZE];
                             int read;
                             while ((read = in.read(buf)) != -1) {
@@ -996,7 +1001,8 @@ public class NativeDownloadStoragePlugin extends Plugin {
             @Override public void run() {
                 if (finished) return;
                 close();
-                call.reject("Android did not open the installer. Retry or download the APK from GitHub.");
+                UpdateInstalledReceiver.clear(context);
+                call.reject("Android did not open the installer. Please tap Download & Install again.");
             }
 
             @Override public void onReceive(Context ctx, Intent result) {
@@ -1005,19 +1011,22 @@ public class NativeDownloadStoragePlugin extends Plugin {
                 int status = result.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                     Intent confirm = result.getParcelableExtra(Intent.EXTRA_INTENT);
-                    if (confirm == null || getActivity() == null || !getActivity().hasWindowFocus()) {
+                    Activity activity = getActivity();
+                    if (confirm == null || activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                        UpdateInstalledReceiver.clear(context);
                         call.reject("Keep Yorumi open and retry to confirm the update.");
                         return;
                     }
                     try {
                         UpdateInstalledReceiver.expectUpdate(context);
-                        getActivity().startActivity(confirm);
+                        activity.startActivity(confirm);
                     } catch (RuntimeException e) {
                         UpdateInstalledReceiver.clear(context);
-                        call.reject("Could not open the Android installer. Download the APK from GitHub.");
+                        call.reject("Could not open the Android installer. Please try again.");
                         return;
                     }
                 } else if (status != PackageInstaller.STATUS_SUCCESS) {
+                    UpdateInstalledReceiver.clear(context);
                     call.reject("Android rejected the update: " + result.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
                     return;
                 }
@@ -1034,9 +1043,13 @@ public class NativeDownloadStoragePlugin extends Plugin {
             new Intent(action).setPackage(context.getPackageName()), flags);
         ContextCompat.registerReceiver(context, receiver, new IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED);
         main.postDelayed(receiver, 30_000);
+        // Persist the reopen marker synchronously before committing so silent Android 12+
+        // self-updates reliably restart Yorumi when MY_PACKAGE_REPLACED fires.
+        UpdateInstalledReceiver.expectUpdate(context);
         try {
             session.commit(callback.getIntentSender());
         } catch (RuntimeException error) {
+            UpdateInstalledReceiver.clear(context);
             receiver.close();
             throw error;
         }

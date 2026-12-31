@@ -43,13 +43,19 @@ for (const path of ['drawable/ic_launcher_background.xml','values/ic_launcher_ba
 const manifestPath = main + '/AndroidManifest.xml';
 let manifest = read(manifestPath);
 if (!manifest.includes('DownloadNotificationService')) {
-  manifest = manifest.replace('<application', ['ACCESS_NETWORK_STATE','REQUEST_INSTALL_PACKAGES','POST_NOTIFICATIONS','FOREGROUND_SERVICE','FOREGROUND_SERVICE_DATA_SYNC','WAKE_LOCK'].map(p => '<uses-permission android:name="android.permission.'+p+'" />').join('\n    ')+'\n    <application')
+  manifest = manifest.replace('<application', ['ACCESS_NETWORK_STATE','REQUEST_INSTALL_PACKAGES','UPDATE_PACKAGES_WITHOUT_USER_ACTION','POST_NOTIFICATIONS','FOREGROUND_SERVICE','FOREGROUND_SERVICE_DATA_SYNC','WAKE_LOCK'].map(p => '<uses-permission android:name="android.permission.'+p+'" />').join('\n    ')+'\n    <application')
     .replace('android:launchMode="singleTask"', 'android:supportsPictureInPicture="true" android:launchMode="singleTask"')
     .replace('</application>', `<service android:name=".DownloadNotificationService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <receiver android:name=".UpdateInstalledReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
         </receiver>
     </application>`);
+  put(manifestPath, manifest);
+} else if (!manifest.includes('UPDATE_PACKAGES_WITHOUT_USER_ACTION')) {
+  manifest = manifest.replace(
+    '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
+    '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />'
+  );
   put(manifestPath, manifest);
 }
 const gradle = app + '/build.gradle.kts';

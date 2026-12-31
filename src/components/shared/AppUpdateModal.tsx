@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BadgeAlert, ExternalLink, Sparkles, Settings2, TrendingUp, Wrench, Trash2, Cpu, FileText } from 'lucide-react';
 import { useAppUpdater } from '../../hooks/useAppUpdater';
 import { isNativeDesktop } from '../../platform/runtime';
@@ -133,26 +133,41 @@ const renderFormattedText = (text: string) => {
 
 export default function AppUpdateModal() {
     const updater = useAppUpdater();
-    const [isOpen, setIsOpen] = useState(false);
-
-    useEffect(() => {
-        if (!updater.updateAvailable || !updater.latestVersion) return;
+    const [dismissedVersion, setDismissedVersion] = useState<string | null>(() => {
         try {
-            const dismissed = sessionStorage.getItem(DISMISSED_SESSION_KEY);
-            if (dismissed === updater.latestVersion) return;
+            return sessionStorage.getItem(DISMISSED_SESSION_KEY);
         } catch {
-            // Ignore sessionStorage errors
+            return null;
         }
-        setIsOpen(true);
-    }, [updater.updateAvailable, updater.latestVersion]);
+    });
+    const [manuallyOpened, setManuallyOpened] = useState(false);
+
+    const isOpen = Boolean(
+        updater.updateAvailable
+        && updater.latestVersion
+        && (manuallyOpened || dismissedVersion !== updater.latestVersion)
+    );
 
     useEffect(() => {
         const handleOpen = () => {
-            if (updater.updateAvailable) setIsOpen(true);
+            setManuallyOpened(true);
         };
         window.addEventListener('yorumi-open-update-modal', handleOpen);
         return () => window.removeEventListener('yorumi-open-update-modal', handleOpen);
-    }, [updater.updateAvailable]);
+    }, []);
+
+    const handleDismiss = useCallback(() => {
+        if (updater.status === 'downloading' || updater.status === 'installing') return;
+        try {
+            if (updater.latestVersion) {
+                sessionStorage.setItem(DISMISSED_SESSION_KEY, updater.latestVersion);
+            }
+        } catch {
+            // Ignore sessionStorage errors
+        }
+        setDismissedVersion(updater.latestVersion || null);
+        setManuallyOpened(false);
+    }, [updater.latestVersion, updater.status]);
 
     useEffect(() => {
         if (!isOpen) return;
@@ -163,21 +178,9 @@ export default function AppUpdateModal() {
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    });
+    }, [handleDismiss, isOpen, updater.status]);
 
     const parsed = useMemo(() => parseReleaseNotes(updater.releaseNotes || ''), [updater.releaseNotes]);
-
-    const handleDismiss = () => {
-        if (updater.status === 'downloading' || updater.status === 'installing') return;
-        try {
-            if (updater.latestVersion) {
-                sessionStorage.setItem(DISMISSED_SESSION_KEY, updater.latestVersion);
-            }
-        } catch {
-            // Ignore sessionStorage errors
-        }
-        setIsOpen(false);
-    };
 
     if (!isOpen || !updater.updateAvailable) return null;
 
@@ -186,10 +189,10 @@ export default function AppUpdateModal() {
         updater.status === 'downloading'
             ? `Downloading (${updater.progress}%)`
             : updater.status === 'installing'
-            ? isNativeDesktop() ? 'Installing…' : 'Opening installer…'
-            : isNativeDesktop()
+            ? isNativeDesktop() ? 'Installing & restarting…' : 'Installing update…'
+            : updater.canAutoInstall
             ? 'Download & Install'
-            : 'Download';
+            : 'Open Download';
 
     return (
         <div

@@ -51,48 +51,59 @@ type NativeDownloadStoragePlugin = {
     ): Promise<PluginListenerHandle>;
 };
 
-const NativeDownloadStorage = tauriAndroid() ? androidModule<NativeDownloadStoragePlugin>() : registerPlugin<NativeDownloadStoragePlugin>('NativeDownloadStorage');
+let tauriStorageModule: NativeDownloadStoragePlugin | null = null;
+let capacitorStorageModule: NativeDownloadStoragePlugin | null = null;
+
+const getNativeDownloadStorage = (): NativeDownloadStoragePlugin => {
+    if (tauriAndroid()) {
+        tauriStorageModule ??= androidModule<NativeDownloadStoragePlugin>();
+        return tauriStorageModule;
+    }
+    capacitorStorageModule ??= registerPlugin<NativeDownloadStoragePlugin>('NativeDownloadStorage');
+    return capacitorStorageModule;
+};
 
 export const isAndroidDownloadStorageAvailable = () => getRuntimePlatform() === 'android';
 
 export const nativeCatalog = (options: Parameters<NativeDownloadStoragePlugin['catalog']>[0]) =>
-    NativeDownloadStorage.catalog(options);
+    getNativeDownloadStorage().catalog(options);
 
 export const downloadToNativeStorage = async (
     options: Parameters<NativeDownloadStoragePlugin['download']>[0],
     onProgress?: (progress: NativeProgress) => void
 ) => {
+    const storage = getNativeDownloadStorage();
     let listener: PluginListenerHandle | null = null;
     if (onProgress) {
-        listener = await NativeDownloadStorage.addListener('progress', (event) => {
+        listener = await storage.addListener('progress', (event) => {
             if (event.operationId === options.operationId) onProgress(event);
         });
     }
     try {
-        return await NativeDownloadStorage.download(options);
+        return await storage.download(options);
     } finally {
         await listener?.remove();
     }
 };
 
 export const writeTextToNativeStorage = (relativePath: string, content: string) =>
-    NativeDownloadStorage.writeText({ relativePath, content });
+    getNativeDownloadStorage().writeText({ relativePath, content });
 
 export const deleteNativeDownload = async (filePath?: string) => {
     if (filePath && isAndroidDownloadStorageAvailable()) {
-        await NativeDownloadStorage.delete({ filePath });
+        await getNativeDownloadStorage().delete({ filePath });
     }
 };
 
 export const setNativeDownloadPaused = async (operationId: string, paused: boolean) => {
     if (isAndroidDownloadStorageAvailable()) {
-        await NativeDownloadStorage.setPaused({ operationId, paused });
+        await getNativeDownloadStorage().setPaused({ operationId, paused });
     }
 };
 
 export const cancelNativeDownload = async (operationId: string) => {
     if (isAndroidDownloadStorageAvailable()) {
-        await NativeDownloadStorage.cancel({ operationId });
+        await getNativeDownloadStorage().cancel({ operationId });
     }
 };
 
@@ -103,15 +114,16 @@ export const downloadAndInstallAndroidApk = async (
     if (!isAndroidDownloadStorageAvailable()) {
         throw new Error('Android native installer unavailable');
     }
+    const storage = getNativeDownloadStorage();
     let listener: PluginListenerHandle | null = null;
     if (onProgress) {
-        listener = await NativeDownloadStorage.addListener('updateDownloadProgress', (event) => {
+        listener = await storage.addListener('updateDownloadProgress', (event) => {
             const pct = Number(event?.percent ?? 0);
             onProgress(Math.max(0, Math.min(100, pct)));
         });
     }
     try {
-        return await NativeDownloadStorage.downloadAndInstallApk({ url });
+        return await storage.downloadAndInstallApk({ url });
     } finally {
         await listener?.remove();
     }

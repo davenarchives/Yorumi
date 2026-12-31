@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Auto-updater reliability & direct install/restart across platforms** (`src/utils/appUpdater.ts`, `src/hooks/useAppUpdater.ts`, `src/components/shared/AppUpdateModal.tsx`, `src/pages/MenuPages.tsx`, `src/platform/nativeDownloadStorage.ts`, `android/app/src/main/java/com/yorumi/app/NativeDownloadStoragePlugin.java`, `android/app/src/main/java/com/yorumi/app/UpdateInstalledReceiver.java`, `android/app/src/main/AndroidManifest.xml`, `scripts/prepare-tauri-android.mjs`, `src-tauri/src/commands/updater.rs`): Fixed auto-updater falling back to opening GitHub Releases when a newer release lacks a platform binary (such as `v5.1.2` before `Yorumi.apk` is uploaded) by scanning stable releases for the newest build that actually includes the device's installer asset and never redirecting native Android/desktop primary download actions to GitHub; consolidated `useAppUpdater` into a shared store wired into `AboutPage`; added Android 12+ `USER_ACTION_NOT_REQUIRED` / `UPDATE_PACKAGES_WITHOUT_USER_ACTION` silent self-update support, synchronous reopen-marker persistence before `PackageInstaller` commit, `InstallSourceInfo` verification, and high-priority reopen fallback notice; added detached auto-install & restart scripts for macOS `.dmg` and Linux `.AppImage` alongside Windows NSIS/MSI.
+
 ## [5.1.2] - 2026-12-30
 
 Yorumi **v5.1.2** delivers faster unified search, exact Resume reading, long-press manga page and panel saving, native Android Picture-in-Picture, strict offline downloaded-only filtering, and an upgraded HTTP/2 poster pipeline.

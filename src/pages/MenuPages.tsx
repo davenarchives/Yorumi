@@ -47,6 +47,7 @@ import {
 } from '../services/offlineImageCache';
 import { deleteOfflineHistoryKey, persistOfflineHistoryKey } from '../services/offlineHistoryStore';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { getAppUpdateSnapshot, useAppUpdater } from '../hooks/useAppUpdater';
 import { cloudSyncService } from '../services/cloudSyncService';
 import { tmdbService } from '../services/tmdbService';
 import { isNativeMobile } from '../platform/runtime';
@@ -1509,28 +1510,28 @@ const ABOUT_FEATURES = [
 ];
 
 export function AboutPage() {
+    const updater = useAppUpdater();
     const [updateStatus, setUpdateStatus] = useState<string | null>(null);
-    const [checkingUpdate, setCheckingUpdate] = useState(false);
 
     const handleCheckUpdates = async () => {
-        setCheckingUpdate(true);
+        if (updater.updateAvailable) {
+            window.dispatchEvent(new Event('yorumi-open-update-modal'));
+            return;
+        }
         setUpdateStatus(null);
-        try {
-            const res = await fetch('https://api.github.com/repos/davenarchives/Yorumi/releases/latest');
-            if (!res.ok) throw new Error('Unable to check');
-            const data = await res.json() as { tag_name?: string };
-            const latest = String(data.tag_name || '').replace(/^v/i, '').trim();
-            if (!latest || latest === APP_VERSION) {
-                setUpdateStatus(`You're up to date (v${APP_VERSION})`);
-            } else {
-                setUpdateStatus(`New version available: v${latest}`);
-            }
-        } catch {
-            setUpdateStatus('Could not check for updates. Try Releases & Changelog below.');
-        } finally {
-            setCheckingUpdate(false);
+        const found = await updater.checkForUpdates();
+        const latest = getAppUpdateSnapshot();
+        if (found && latest.latestVersion) {
+            setUpdateStatus(`New version ready: v${latest.latestVersion} · Tap to install`);
+            window.dispatchEvent(new Event('yorumi-open-update-modal'));
+        } else if (latest.checkError) {
+            setUpdateStatus('Could not check for updates right now.');
+        } else {
+            setUpdateStatus(`You're up to date (v${latest.currentVersion || APP_VERSION})`);
         }
     };
+
+    const installedVersion = updater.currentVersion || APP_VERSION;
 
     return (
         <MenuPageShell title="About">
@@ -1550,7 +1551,7 @@ export function AboutPage() {
                         Your all-in-one cross-platform companion for Windows, macOS, Linux, and Android.
                     </p>
                     <span className="mt-3 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-zinc-200">
-                        Version {APP_VERSION} · Free & Open Source
+                        Version {installedVersion} · Free & Open Source
                     </span>
                 </div>
 
@@ -1559,15 +1560,19 @@ export function AboutPage() {
                     <button
                         type="button"
                         onClick={() => void handleCheckUpdates()}
-                        disabled={checkingUpdate}
+                        disabled={updater.isChecking}
                         className="flex w-full items-center justify-between px-4 py-3.5 text-left active:bg-white/10 disabled:opacity-60"
                     >
                         <div className="flex items-center gap-3.5">
-                            <RefreshCw className={`h-[18px] w-[18px] shrink-0 text-zinc-400 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                            <RefreshCw className={`h-[18px] w-[18px] shrink-0 text-zinc-400 ${updater.isChecking ? 'animate-spin' : ''}`} />
                             <div>
-                                <p className="text-sm font-semibold text-white">Check for updates</p>
+                                <p className="text-sm font-semibold text-white">
+                                    {updater.updateAvailable ? `Install update v${updater.latestVersion}` : 'Check for updates'}
+                                </p>
                                 <p className="mt-0.5 text-xs text-yorumi-accent">
-                                    {updateStatus || `Installed: v${APP_VERSION}`}
+                                    {updater.updateAvailable
+                                        ? `New version ready: v${updater.latestVersion} · Tap to install`
+                                        : updateStatus || `Installed: v${installedVersion}`}
                                 </p>
                             </div>
                         </div>

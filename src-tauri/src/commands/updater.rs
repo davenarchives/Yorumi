@@ -11,6 +11,11 @@ pub struct UpdateDownloadProgress {
     pub percent: u8,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateInstallOutcome {
+    pub restarting: bool,
+}
+
 fn is_allowed_update_url(url: &str) -> bool {
     url.starts_with("https://github.com/davenarchives/Yorumi/")
         || url.starts_with("https://objects.githubusercontent.com/")
@@ -29,12 +34,29 @@ fn sanitize_filename(name: &str) -> String {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\"'\"'"))
+}
+
+#[cfg(target_os = "macos")]
+fn resolve_macos_app_bundle() -> Option<PathBuf> {
+    let mut current = std::env::current_exe().ok()?;
+    while let Some(parent) = current.parent() {
+        if current.extension().and_then(|e| e.to_str()) == Some("app") {
+            return Some(current);
+        }
+        current = parent.to_path_buf();
+    }
+    None
+}
+
 #[tauri::command]
 pub async fn install_desktop_update(
     app: tauri::AppHandle,
     url: String,
     filename: String,
-) -> Result<(), String> {
+) -> Result<UpdateInstallOutcome, String> {
     if !is_allowed_update_url(&url) {
         return Err("Untrusted update download URL".to_string());
     }
@@ -158,7 +180,7 @@ pub async fn install_desktop_update(
              while ((Get-Process -Id {pid} -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {{\r\n\
                Start-Sleep -Milliseconds 250\r\n\
              }}\r\n\
-             Start-Sleep -Milliseconds 500\r\n\
+             Start-Sleep -Milliseconds 1000\r\n\
              try {{\r\n\
                {silent_block}\r\n\
              }} catch {{\r\n\
@@ -209,23 +231,161 @@ pub async fn install_desktop_update(
         }
 
         app.exit(0);
+        return Ok(UpdateInstallOutcome { restarting: true });
     }
 
     #[cfg(target_os = "macos")]
     {
+        use std::process::Stdio;
+        let lower = safe_name.to_lowercase();
+        if lower.ends_with(".dmg") {
+            if let Some(app_bundle) = resolve_macos_app_bundle() {
+                let pid = std::process::id();
+                let dmg_str = target_path.to_string_lossy().to_string();
+                let app_str = app_bundle.to_string_lossy().to_string();
+                let mount_str = update_dir.join("dmg-mount").to_string_lossy().to_string();
+                let script = format!(
+                    "#!/bin/sh\n\
+                     PID={pid}\n\
+                     DMG={dmg}\n\
+                     APP={app}\n\
+                     MOUNT={mount}\n\
+                     i=0\n\
+                     while kill -0 \"$PID\" 2>/dev/null && [ \"$i\" -lt 80 ]; do\n\
+                       sleep 0.25\n\
+                       i=$((i + 1))\n\
+                     done\n\
+                     sleep 0.5\n\
+                     PARENT=$(dirname \"$APP\")\n\
+                     if [ ! -w \"$PARENT\" ]; then\n\
+                       open \"$DMG\"\n\
+                       exit 0\n\
+                     fi\n\
+                     rm -rf \"$MOUNT\"\n\
+                     mkdir -p \"$MOUNT\"\n\
+                     if ! hdiutil attach -nobrowse -readonly -mountpoint \"$MOUNT\" \"$DMG\" >/dev/null 2>&1; then\n\
+                       open \"$DMG\"\n\
+                       exit 0\n\
+                     fi\n\
+                     SRC=$(find \"$MOUNT\" -maxdepth 1 -name '*.app' | head -n 1)\n\
+                     if [ -z \"$SRC\" ]; then\n\
+                       hdiutil detach \"$MOUNT\" -quiet >/dev/null 2>&1 || true\n\
+                       open \"$DMG\"\n\
+                       exit 0\n\
+                     fi\n\
+                     STAGE=\"${{APP}}.yorumi-new\"\n\
+                     BACKUP=\"${{APP}}.yorumi-bak\"\n\
+                     rm -rf \"$STAGE\" \"$BACKUP\"\n\
+                     if ditto \"$SRC\" \"$STAGE\" >/dev/null 2>&1; then\n\
+                       xattr -dr com.apple.quarantine \"$STAGE\" >/dev/null 2>&1 || true\n\
+                       if mv \"$APP\" \"$BACKUP\" && mv \"$STAGE\" \"$APP\"; then\n\
+                         rm -rf \"$BACKUP\"\n\
+                         hdiutil detach \"$MOUNT\" -quiet >/dev/null 2>&1 || true\n\
+                         open -n \"$APP\"\n\
+                         exit 0\n\
+                       fi\n\
+                       [ -d \"$BACKUP\" ] && [ ! -d \"$APP\" ] && mv \"$BACKUP\" \"$APP\" || true\n\
+                     fi\n\
+                     rm -rf \"$STAGE\"\n\
+                     hdiutil detach \"$MOUNT\" -quiet >/dev/null 2>&1 || true\n\
+                     open \"$DMG\"\n",
+                    pid = pid,
+                    dmg = shell_quote(&dmg_str),
+                    app = shell_quote(&app_str),
+                    mount = shell_quote(&mount_str),
+                );
+                let script_path = update_dir.join("run-update.sh");
+                tokio::fs::write(&script_path, script.as_bytes())
+                    .await
+                    .map_err(|e| format!("Failed to write macOS updater script: {e}"))?;
+
+                let launched = std::process::Command::new("/bin/sh")
+                    .args([
+                        "-c",
+                        &format!("nohup /bin/sh {} >/dev/null 2>&1 &", shell_quote(&script_path.to_string_lossy())),
+                    ])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+
+                if launched.is_ok() {
+                    app.exit(0);
+                    return Ok(UpdateInstallOutcome { restarting: true });
+                }
+            }
+        }
+
         std::process::Command::new("open")
             .arg(&target_path)
             .spawn()
             .map_err(|e| format!("Failed to open DMG: {e}"))?;
+        return Ok(UpdateInstallOutcome { restarting: false });
     }
 
     #[cfg(target_os = "linux")]
     {
+        use std::process::Stdio;
+        let lower = safe_name.to_lowercase();
+        if lower.ends_with(".appimage") {
+            if let Ok(appimage_path) = std::env::var("APPIMAGE") {
+                if !appimage_path.trim().is_empty() {
+                    let pid = std::process::id();
+                    let downloaded_str = target_path.to_string_lossy().to_string();
+                    let script = format!(
+                        "#!/bin/sh\n\
+                         PID={pid}\n\
+                         SRC={src}\n\
+                         DST={dst}\n\
+                         i=0\n\
+                         while kill -0 \"$PID\" 2>/dev/null && [ \"$i\" -lt 80 ]; do\n\
+                           sleep 0.25\n\
+                           i=$((i + 1))\n\
+                         done\n\
+                         sleep 0.5\n\
+                         STAGE=\"${{DST}}.yorumi-new\"\n\
+                         if cp -f \"$SRC\" \"$STAGE\" && chmod +x \"$STAGE\" && mv -f \"$STAGE\" \"$DST\"; then\n\
+                           rm -f \"$SRC\"\n\
+                           nohup \"$DST\" >/dev/null 2>&1 &\n\
+                           exit 0\n\
+                         fi\n\
+                         rm -f \"$STAGE\"\n\
+                         chmod +x \"$SRC\" 2>/dev/null || true\n\
+                         nohup \"$SRC\" >/dev/null 2>&1 &\n",
+                        pid = pid,
+                        src = shell_quote(&downloaded_str),
+                        dst = shell_quote(&appimage_path),
+                    );
+                    let script_path = update_dir.join("run-update.sh");
+                    tokio::fs::write(&script_path, script.as_bytes())
+                        .await
+                        .map_err(|e| format!("Failed to write Linux updater script: {e}"))?;
+
+                    let launched = std::process::Command::new("/bin/sh")
+                        .args([
+                            "-c",
+                            &format!("nohup /bin/sh {} >/dev/null 2>&1 &", shell_quote(&script_path.to_string_lossy())),
+                        ])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn();
+
+                    if launched.is_ok() {
+                        app.exit(0);
+                        return Ok(UpdateInstallOutcome { restarting: true });
+                    }
+                }
+            }
+        }
+
         std::process::Command::new("xdg-open")
             .arg(&target_path)
             .spawn()
             .map_err(|e| format!("Failed to open update package: {e}"))?;
+        return Ok(UpdateInstallOutcome { restarting: false });
     }
 
-    Ok(())
+    #[allow(unreachable_code)]
+    Ok(UpdateInstallOutcome { restarting: false })
 }

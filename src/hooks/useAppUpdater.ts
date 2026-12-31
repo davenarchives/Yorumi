@@ -1,24 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
-import { isNativeMobile, isTauri } from '../platform/runtime';
+import { useEffect, useSyncExternalStore } from 'react';
+import { getRuntimePlatform, isNativeMobile, isTauri } from '../platform/runtime';
 import { downloadAndInstallAndroidApk, isAndroidDownloadStorageAvailable } from '../platform/nativeDownloadStorage';
-
-interface GithubReleaseAsset {
-    name: string;
-    browser_download_url: string;
-}
-
-interface GithubRelease {
-    tag_name?: string;
-    name?: string;
-    body?: string;
-    html_url?: string;
-    draft?: boolean;
-    prerelease?: boolean;
-    assets?: GithubReleaseAsset[];
-}
+import {
+    canAutoInstallOnPlatform,
+    isNewerVersion,
+    resolveUpdateTargetPlatform,
+    selectBestReleaseForPlatform,
+    type GithubRelease,
+} from '../utils/appUpdater';
 
 export interface AppUpdateState {
     updateAvailable: boolean;
+    canAutoInstall: boolean;
     currentVersion: string;
     latestVersion: string;
     releaseNotes: string;
@@ -28,6 +21,7 @@ export interface AppUpdateState {
     status: 'idle' | 'downloading' | 'installing' | 'error';
     progress: number;
     error: string | null;
+    checkError: string | null;
     isChecking: boolean;
     lastCheckedAt: number | null;
     checkForUpdates: () => Promise<boolean>;
@@ -35,222 +29,336 @@ export interface AppUpdateState {
     openReleasePage: () => Promise<void>;
 }
 
-const RELEASES_API_URL = 'https://api.github.com/repos/davenarchives/Yorumi/releases/latest';
+const RELEASES_LIST_API_URL = 'https://api.github.com/repos/davenarchives/Yorumi/releases?per_page=10';
+const RELEASES_LATEST_API_URL = 'https://api.github.com/repos/davenarchives/Yorumi/releases/latest';
 const RELEASES_FALLBACK_URL = 'https://github.com/davenarchives/Yorumi/releases/latest';
 const FALLBACK_VERSION = '5.1.2';
 const CHECK_INTERVAL_MS = 30 * 60 * 1000;
 
-const parseSemver = (raw: string): [number, number, number] => {
-    const cleaned = raw.trim().replace(/^v/i, '').split('-')[0] || '0.0.0';
-    const [major = 0, minor = 0, patch = 0] = cleaned.split('.').map((n) => Number.parseInt(n, 10) || 0);
-    return [major, minor, patch];
+interface StoreSnapshot {
+    currentVersion: string;
+    latestVersion: string;
+    releaseNotes: string;
+    releaseUrl: string;
+    downloadUrl: string | null;
+    assetName: string | null;
+    status: 'idle' | 'downloading' | 'installing' | 'error';
+    progress: number;
+    error: string | null;
+    checkError: string | null;
+    isChecking: boolean;
+    lastCheckedAt: number | null;
+}
+
+let snapshot: StoreSnapshot = {
+    currentVersion: FALLBACK_VERSION,
+    latestVersion: '',
+    releaseNotes: '',
+    releaseUrl: RELEASES_FALLBACK_URL,
+    downloadUrl: null,
+    assetName: null,
+    status: 'idle',
+    progress: 0,
+    error: null,
+    checkError: null,
+    isChecking: false,
+    lastCheckedAt: null,
 };
 
-const isNewerVersion = (latest: string, current: string): boolean => {
-    const [lMaj, lMin, lPat] = parseSemver(latest);
-    const [cMaj, cMin, cPat] = parseSemver(current);
-    if (lMaj !== cMaj) return lMaj > cMaj;
-    if (lMin !== cMin) return lMin > cMin;
-    return lPat > cPat;
+const listeners = new Set<() => void>();
+let inFlightCheck: Promise<boolean> | null = null;
+let schedulerStarted = false;
+let tauriProgressBound = false;
+
+const emit = () => {
+    listeners.forEach((listener) => listener());
 };
 
-const pickPlatformAsset = (assets: GithubReleaseAsset[]): GithubReleaseAsset | null => {
-    if (!assets.length) return null;
-    const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
-    const isAndroid = ua.includes('android');
-    const isIos = /iphone|ipad|ipod/.test(ua);
-    const isMac = ua.includes('mac') && !isIos;
-    const isLinux = ua.includes('linux') && !isAndroid;
-
-    if (isAndroid) {
-        return assets.find((a) => /\.apk$/i.test(a.name)) || null;
-    }
-    if (isIos) {
-        return assets.find((a) => /\.ipa$/i.test(a.name)) || null;
-    }
-    if (isMac) {
-        return assets.find((a) => /\.dmg$/i.test(a.name)) || null;
-    }
-    if (isLinux) {
-        return assets.find((a) => /\.appimage$/i.test(a.name))
-            || assets.find((a) => /\.deb$/i.test(a.name))
-            || null;
-    }
-    // Windows: prefer NSIS .exe setup (supports silent /S update) over .msi
-    return (
-        assets.find((a) => /setup\.exe$/i.test(a.name))
-        || assets.find((a) => /\.exe$/i.test(a.name) && !/portable/i.test(a.name))
-        || assets.find((a) => /\.msi$/i.test(a.name))
-        || null
-    );
+const patchSnapshot = (partial: Partial<StoreSnapshot>) => {
+    snapshot = { ...snapshot, ...partial };
+    emit();
 };
 
-export function useAppUpdater(): AppUpdateState {
-    const [currentVersion, setCurrentVersion] = useState(FALLBACK_VERSION);
-    const [latestVersion, setLatestVersion] = useState('');
-    const [releaseNotes, setReleaseNotes] = useState('');
-    const [releaseUrl, setReleaseUrl] = useState(RELEASES_FALLBACK_URL);
-    const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
-    const [assetName, setAssetName] = useState<string | null>(null);
-    const [status, setStatus] = useState<'idle' | 'downloading' | 'installing' | 'error'>('idle');
-    const [progress, setProgress] = useState(0);
-    const [error, setError] = useState<string | null>(null);
-    const [isChecking, setIsChecking] = useState(false);
-    const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
+const getCurrentTargetPlatform = () => {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    const maxTouchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0;
+    return resolveUpdateTargetPlatform(getRuntimePlatform(), ua, maxTouchPoints);
+};
 
-    const checkForUpdates = useCallback(async (): Promise<boolean> => {
-        setIsChecking(true);
+const resolveInstalledVersion = async (): Promise<string> => {
+    if (isTauri()) {
         try {
-            let version = FALLBACK_VERSION;
-            if (isTauri()) {
-                try {
-                    const { getVersion } = await import('@tauri-apps/api/app');
-                    version = await getVersion();
-                } catch {
-                    // Use fallback version
-                }
-            } else if (isNativeMobile()) {
-                try {
-                    const { App: CapacitorApp } = await import('@capacitor/app');
-                    const info = await CapacitorApp.getInfo();
-                    if (info?.version) version = info.version;
-                } catch {
-                    // Use fallback version
-                }
-            }
-            setCurrentVersion(version);
+            const { getVersion } = await import('@tauri-apps/api/app');
+            const v = await getVersion();
+            if (v) return v;
+        } catch {
+            // Use fallback version
+        }
+    } else if (isNativeMobile()) {
+        try {
+            const { App: CapacitorApp } = await import('@capacitor/app');
+            const info = await CapacitorApp.getInfo();
+            if (info?.version) return info.version;
+        } catch {
+            // Use fallback version
+        }
+    }
+    return FALLBACK_VERSION;
+};
 
-            const res = await fetch(RELEASES_API_URL, {
-                headers: { Accept: 'application/vnd.github+json' },
-            });
-            if (!res.ok) return false;
-            const release = (await res.json()) as GithubRelease;
-            setLastCheckedAt(Date.now());
-            if (release.draft || release.prerelease || !release.tag_name) return false;
+const fetchReleases = async (): Promise<GithubRelease[]> => {
+    const headers = { Accept: 'application/vnd.github+json' };
+    const listRes = await fetch(RELEASES_LIST_API_URL, { headers, cache: 'no-store' });
+    if (listRes.ok) {
+        const parsed = (await listRes.json()) as unknown;
+        if (Array.isArray(parsed)) {
+            return parsed as GithubRelease[];
+        }
+    }
+    const latestRes = await fetch(RELEASES_LATEST_API_URL, { headers, cache: 'no-store' });
+    if (!latestRes.ok) {
+        throw new Error(`GitHub releases returned HTTP ${latestRes.status}`);
+    }
+    const latest = (await latestRes.json()) as GithubRelease;
+    return latest ? [latest] : [];
+};
 
-            const tag = release.tag_name.replace(/^v/i, '');
-            if (!isNewerVersion(tag, version)) {
-                setLatestVersion(tag);
+const checkForUpdatesAction = async (): Promise<boolean> => {
+    if (inFlightCheck) return inFlightCheck;
+
+    const run = (async () => {
+        patchSnapshot({ isChecking: true, checkError: null });
+        try {
+            const version = await resolveInstalledVersion();
+            patchSnapshot({ currentVersion: version });
+
+            const targetPlatform = getCurrentTargetPlatform();
+            if (targetPlatform === 'web') {
+                patchSnapshot({
+                    latestVersion: '',
+                    releaseNotes: '',
+                    downloadUrl: null,
+                    assetName: null,
+                    lastCheckedAt: Date.now(),
+                    checkError: null,
+                });
                 return false;
             }
 
-            const asset = pickPlatformAsset(release.assets || []);
-            setLatestVersion(tag);
-            setReleaseNotes((release.body || '').trim());
-            setReleaseUrl(release.html_url || RELEASES_FALLBACK_URL);
-            setDownloadUrl(asset?.browser_download_url || null);
-            setAssetName(asset?.name || null);
+            const releases = await fetchReleases();
+            const selected = selectBestReleaseForPlatform(
+                releases,
+                version,
+                targetPlatform,
+                RELEASES_FALLBACK_URL
+            );
+
+            if (!selected) {
+                patchSnapshot({
+                    latestVersion: '',
+                    releaseNotes: '',
+                    releaseUrl: RELEASES_FALLBACK_URL,
+                    downloadUrl: null,
+                    assetName: null,
+                    lastCheckedAt: Date.now(),
+                    checkError: null,
+                });
+                return false;
+            }
+
+            patchSnapshot({
+                latestVersion: selected.version,
+                releaseNotes: selected.releaseNotes,
+                releaseUrl: selected.releaseUrl,
+                downloadUrl: selected.downloadUrl,
+                assetName: selected.assetName,
+                lastCheckedAt: Date.now(),
+                checkError: null,
+            });
             return true;
-        } catch {
-            // Silent fail when offline or rate-limited
+        } catch (err) {
+            patchSnapshot({
+                checkError: err instanceof Error ? err.message : 'Unable to check for updates',
+            });
             return false;
         } finally {
-            setIsChecking(false);
+            patchSnapshot({ isChecking: false });
+            inFlightCheck = null;
         }
-    }, []);
+    })();
 
-    useEffect(() => {
-        const initialTimer = window.setTimeout(() => {
-            void checkForUpdates();
-        }, 3000);
-        const interval = window.setInterval(() => {
-            void checkForUpdates();
-        }, CHECK_INTERVAL_MS);
-        return () => {
-            window.clearTimeout(initialTimer);
-            window.clearInterval(interval);
-        };
-    }, [checkForUpdates]);
+    inFlightCheck = run;
+    return run;
+};
 
-    useEffect(() => {
-        if (!isTauri()) return;
-        let unlisten: (() => void) | undefined;
-        let active = true;
-        void import('@tauri-apps/api/event').then(({ listen }) => {
-            void listen<{ percent?: number }>('update-download-progress', (event) => {
-                if (!active) return;
-                const pct = Number(event.payload?.percent ?? 0);
-                setProgress(Math.max(0, Math.min(100, pct)));
-                if (pct >= 100) {
-                    setStatus('installing');
-                }
-            }).then((fn) => {
-                if (active) unlisten = fn;
-                else fn();
+const openReleasePageAction = async (): Promise<void> => {
+    const target = snapshot.releaseUrl || RELEASES_FALLBACK_URL;
+    if (isTauri()) {
+        try {
+            const { openUrl } = await import('@tauri-apps/plugin-opener');
+            await openUrl(target);
+            return;
+        } catch {
+            // Fallback below
+        }
+    }
+    window.open(target, '_blank', 'noopener,noreferrer');
+};
+
+const installUpdateAction = async (): Promise<void> => {
+    if (snapshot.status === 'downloading' || snapshot.status === 'installing') return;
+
+    const targetPlatform = getCurrentTargetPlatform();
+
+    // Android (Tauri Android & Capacitor Android): always download directly and install in-app.
+    // Never redirect the primary Download button to the GitHub Releases webpage.
+    if (isAndroidDownloadStorageAvailable() || targetPlatform === 'android') {
+        let url = snapshot.downloadUrl;
+        if (!url) {
+            await checkForUpdatesAction();
+            url = snapshot.downloadUrl;
+        }
+        if (!url) {
+            patchSnapshot({
+                status: 'error',
+                error: 'No Android APK is attached to this release yet. Please try again shortly.',
             });
-        });
-        return () => {
-            active = false;
-            unlisten?.();
-        };
-    }, []);
-
-    const openReleasePage = useCallback(async () => {
-        const target = releaseUrl || RELEASES_FALLBACK_URL;
-        if (isTauri()) {
-            try {
-                const { openUrl } = await import('@tauri-apps/plugin-opener');
-                await openUrl(target);
-                return;
-            } catch {
-                // Fallback below
-            }
+            return;
         }
-        window.open(target, '_blank', 'noopener,noreferrer');
-    }, [releaseUrl]);
-
-    const installUpdate = useCallback(async () => {
-        if (status === 'downloading' || status === 'installing') return;
-        if (isAndroidDownloadStorageAvailable() && downloadUrl) {
-            setStatus('downloading');
-            setProgress(0);
-            setError(null);
-            try {
-                await downloadAndInstallAndroidApk(downloadUrl, pct => {
-                    setProgress(pct);
-                    if (pct === 100) setStatus('installing');
+        patchSnapshot({ status: 'downloading', progress: 0, error: null });
+        try {
+            const result = await downloadAndInstallAndroidApk(url, (pct) => {
+                patchSnapshot({
+                    progress: pct,
+                    ...(pct >= 100 ? { status: 'installing' as const } : {}),
                 });
-                // Android now owns the confirmation UI. Cancellation must leave retry available.
-                setStatus('idle');
-                setProgress(0);
-            } catch (err) {
-                setStatus('error');
-                setError(err instanceof Error ? err.message : String(err));
+            });
+            if (result?.installed) {
+                patchSnapshot({ status: 'installing', progress: 100 });
+            } else {
+                // Android now owns the confirmation dialog. Unlock controls so cancel/retry works cleanly.
+                patchSnapshot({ status: 'idle', progress: 0 });
             }
+        } catch (err) {
+            patchSnapshot({
+                status: 'error',
+                error: err instanceof Error ? err.message : String(err),
+            });
+        }
+        return;
+    }
+
+    // Desktop (Windows / macOS / Linux on Tauri): always download, install, and restart in-app.
+    if (isTauri() && !isNativeMobile()) {
+        let url = snapshot.downloadUrl;
+        let filename = snapshot.assetName;
+        if (!url || !filename) {
+            await checkForUpdatesAction();
+            url = snapshot.downloadUrl;
+            filename = snapshot.assetName;
+        }
+        if (!url || !filename) {
+            patchSnapshot({
+                status: 'error',
+                error: 'No desktop installer is attached to this release yet. Please try again shortly.',
+            });
             return;
         }
-        if (!isTauri() || isNativeMobile() || !downloadUrl || !assetName) {
-            await openReleasePage();
-            return;
-        }
-        setStatus('downloading');
-        setProgress(0);
-        setError(null);
+        patchSnapshot({ status: 'downloading', progress: 0, error: null });
         try {
             const { invoke } = await import('@tauri-apps/api/core');
-            await invoke('install_desktop_update', { url: downloadUrl, filename: assetName });
-            setStatus('installing');
+            const outcome = await invoke<{ restarting?: boolean } | void>('install_desktop_update', {
+                url,
+                filename,
+            });
+            if (outcome && outcome.restarting === false) {
+                patchSnapshot({ status: 'idle', progress: 0 });
+            } else {
+                patchSnapshot({ status: 'installing', progress: 100 });
+            }
         } catch (err) {
-            setStatus('error');
-            setError(err instanceof Error ? err.message : String(err));
+            patchSnapshot({
+                status: 'error',
+                error: err instanceof Error ? err.message : String(err),
+            });
         }
-    }, [assetName, downloadUrl, openReleasePage, status]);
+        return;
+    }
+
+    // iOS (sideloaded IPA cannot self-install due to iOS sandbox) or other runtimes.
+    await openReleasePageAction();
+};
+
+const ensureUpdaterInitialized = () => {
+    if (typeof window === 'undefined') return;
+
+    if (!schedulerStarted) {
+        schedulerStarted = true;
+        window.setTimeout(() => {
+            void checkForUpdatesAction();
+        }, 3000);
+        window.setInterval(() => {
+            void checkForUpdatesAction();
+        }, CHECK_INTERVAL_MS);
+    }
+
+    if (isTauri() && !isNativeMobile() && !tauriProgressBound) {
+        tauriProgressBound = true;
+        void import('@tauri-apps/api/event').then(({ listen }) => {
+            void listen<{ percent?: number }>('update-download-progress', (event) => {
+                const pct = Math.max(0, Math.min(100, Number(event.payload?.percent ?? 0)));
+                patchSnapshot({
+                    progress: pct,
+                    ...(pct >= 100 ? { status: 'installing' as const } : {}),
+                });
+            });
+        });
+    }
+};
+
+const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => {
+        listeners.delete(listener);
+    };
+};
+
+const getSnapshot = () => snapshot;
+
+export const getAppUpdateSnapshot = (): StoreSnapshot => snapshot;
+
+export function useAppUpdater(): AppUpdateState {
+    const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+
+    useEffect(() => {
+        ensureUpdaterInitialized();
+    }, []);
+
+    const targetPlatform = getCurrentTargetPlatform();
+    const canAutoInstall = canAutoInstallOnPlatform(targetPlatform);
+    const updateAvailable = Boolean(
+        state.latestVersion
+        && state.downloadUrl
+        && isNewerVersion(state.latestVersion, state.currentVersion)
+    );
 
     return {
-        updateAvailable: Boolean(latestVersion && isNewerVersion(latestVersion, currentVersion)),
-        currentVersion,
-        latestVersion,
-        releaseNotes,
-        releaseUrl,
-        downloadUrl,
-        assetName,
-        status,
-        progress,
-        error,
-        isChecking,
-        lastCheckedAt,
-        checkForUpdates,
-        installUpdate,
-        openReleasePage,
+        updateAvailable,
+        canAutoInstall,
+        currentVersion: state.currentVersion,
+        latestVersion: state.latestVersion,
+        releaseNotes: state.releaseNotes,
+        releaseUrl: state.releaseUrl,
+        downloadUrl: state.downloadUrl,
+        assetName: state.assetName,
+        status: state.status,
+        progress: state.progress,
+        error: state.error,
+        checkError: state.checkError,
+        isChecking: state.isChecking,
+        lastCheckedAt: state.lastCheckedAt,
+        checkForUpdates: checkForUpdatesAction,
+        installUpdate: installUpdateAction,
+        openReleasePage: openReleasePageAction,
     };
 }
